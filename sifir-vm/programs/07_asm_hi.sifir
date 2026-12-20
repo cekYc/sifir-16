@@ -1,0 +1,75 @@
+; ======================================================================
+; ADIM 5: İLK ASSEMBLY PROGRAMIMIZ ("Hi!") — KENDİ DİLİMİZ: .sifir
+; ======================================================================
+; Artık 0000_0001 ezberlemek YOK!
+; Artık "Döngü 12. çekmecede miydi, 132'de miydi?" diye saymak YOK!
+;
+; Biz sadece ETİKET (HARF_CIZ:, DONGU:, HARF_H:) yazıyoruz;
+; Kendi Assembler'ımız (SIFIR-ASM) 1. geçişte çekmeceleri kendi sayıyor,
+; 2. geçişte her şeyi işlemcimizin anladığı saf 0 ve 1'lere çeviriyor!
+;
+; Ürettiği saf 0 ve 1'leri gözünle görmek için:
+;   cargo run -- --asm programs/07_asm_hi.sifir
+; ======================================================================
+
+    ; --- 1. HARF: 'H' (Ekran kutu 0 = Çekmece 32768) ---
+    YUKLE R0, 32768
+    YUKLE R1, HARF_H
+    CAGIR HARF_CIZ
+
+    ; --- 2. HARF: 'i' (Ekran kutu 1 = Çekmece 32769) ---
+    YUKLE R0, 32769
+    YUKLE R1, HARF_I
+    CAGIR HARF_CIZ
+
+    ; --- 3. HARF: '!' (Ekran kutu 2 = Çekmece 32770) ---
+    YUKLE R0, 32770
+    YUKLE R1, HARF_UNLEM
+    CAGIR HARF_CIZ
+
+    DUR
+
+; ======================================================================
+; FONKSİYON: "HARF_CIZ"
+; Girdi: R0 = Ekran kutusu, R1 = Harf kalıbının adresi
+; ======================================================================
+HARF_CIZ:
+    YUKLE R3, 6          ; 6 satır sayacı
+DONGU:
+    OKU   R2, R1         ; Kalıptan 1 satır pikseli R2 cebine al
+    YAZ   R2, R0         ; Ekrana bas
+    ARTIR R0, 16         ; Ekranda 1 satır aşağı in
+    ARTIR R1, 1          ; Kalıpta bir sonraki satıra geç
+    AZALT R3, 1          ; Sayacı 1 düşür
+    ATLA_SD R3, DONGU    ; R3 != 0 ise DONGU:'ya geri zıpla!
+    DON                  ; Kaldığın yere geri dön!
+
+; ======================================================================
+; MİNİ FONT KÜTÜPHANESİ (Sonuna 'b' koyduğumuz sayılar saf 8-bit ikili!)
+; ======================================================================
+HARF_H:
+    BAYT 1100_1100b      ; ##..##..
+    BAYT 1100_1100b      ; ##..##..
+    BAYT 1111_1100b      ; ######..
+    BAYT 1100_1100b      ; ##..##..
+    BAYT 1100_1100b      ; ##..##..
+    BAYT 1100_1100b      ; ##..##..
+
+HARF_I:
+    BAYT 0011_0000b      ; ..##....
+    BAYT 0000_0000b      ; ........
+    BAYT 0011_0000b      ; ..##....
+    BAYT 0011_0000b      ; ..##....
+    BAYT 0011_0000b      ; ..##....
+    BAYT 0011_0000b      ; ..##....
+
+HARF_UNLEM:
+    BAYT 0011_0000b      ; ..##....
+    BAYT 0011_0000b      ; ..##....
+    BAYT 0011_0000b      ; ..##....
+    BAYT 0011_0000b      ; ..##....
+    BAYT 0000_0000b      ; ........
+    BAYT 0011_0000b      ; ..##....
+
+; İpucu: Kendi 'A' harfini buraya HARF_A: diye ekleyip
+; yukarıda 3 satırla ekrana yazdırabilir, pencerede [R] + [ENTER] ile canlı görebilirsin!

@@ -1,0 +1,64 @@
+; ======================================================================
+; ADIM 3A: DÖNGÜ VE BELLEKTEN OKUMA İLE 'A' HARFİ (KOD + VERİ AYRILDI!)
+; ======================================================================
+; Eskiden 'A' çizmek için 66 bayt komutu alt alta tekrar tekrar yazmıştık.
+; Şimdi KOD (0x0000) sadece 32 bayt ve 6 satırlık TEK BİR DÖNGÜ!
+; Harfin pikselleri ise 0x0100 adresindeki kendi "Kalıp Çekmecesinde" duruyor!
+;
+; Deney:
+;   En alttaki 6 satırlık 'A' kalıbını başka bir harfe değiştir,
+;   kaydet ve pencerede [R] + [ENTER] yap — KODU HİÇ DEĞİŞTİRMEDEN
+;   ekranda yeni harfin çizilecek!
+;
+; Yeni Komutlarımız (SIFIR-ISA v0.2):
+;   0000_0100  [hedef] [adres]        = OKU     (hedef <- RAM[adres])
+;   0000_0101  [cep]   [sayı_8bit]    = ARTIR   (cep <- cep + sayı)
+;   0000_0110  [cep]   [sayı_8bit]    = AZALT   (cep <- cep - sayı)
+;   0000_0111  [cep]   [üst] [alt]    = ATLA_SD (cep != 0 ise adrese zıpla!)
+; ======================================================================
+
+@00000000_00000000
+
+; --- HAZIRLIK (0x0000 .. 0x000B = 12 bayt) ---
+; 0x0000: YUKLE R0 <- 0x8000 (Ekran başlangıç adresi)
+0000_0001  0000_0000  10000000 00000000
+
+; 0x0004: YUKLE R1 <- 0x0100 (Harf kalıbının RAM'deki adresi!)
+0000_0001  0000_0001  00000001 00000000
+
+; 0x0008: YUKLE R3 <- 6 (Kaç satır çizilecek? Sayaç = 6)
+0000_0001  0000_0011  00000000 00000110
+
+; --- DÖNGÜ BAŞI = Adres 0x000C (12 = 00000000_00001100) ---
+; 0x000C: OKU   R2 <- [R1]     (Kalıptan sıradaki 8 pikseli R2 cebine al)
+0000_0100  0000_0010  0000_0001
+
+; 0x000F: YAZ   R2 -> [R0]     (R2'deki pikseli ekrana bas!)
+0000_0010  0000_0010  0000_0000
+
+; 0x0012: ARTIR R0, 16         (Ekran kalemini 1 satır aşağı kaydır)
+0000_0101  0000_0000  0001_0000
+
+; 0x0015: ARTIR R1, 1          (Kalıpta bir sonraki satıra geç)
+0000_0101  0000_0001  0000_0001
+
+; 0x0018: AZALT R3, 1          (Sayacı 1 azalt: 6 -> 5 -> 4 -> 3 -> 2 -> 1 -> 0)
+0000_0110  0000_0011  0000_0001
+
+; 0x001B: ATLA_SD R3, 0x000C   (R3 hâlâ 0 DEĞİLSE, 0x000C'ye geri zıpla!)
+0000_0111  0000_0011  00000000 00001100
+
+; --- BİTİŞ ---
+; 0x001F: DUR
+0000_0000
+
+; ======================================================================
+; VERİ BÖLGESİ (0x0100) — SENİN 'A' HARFİNİN 6 SATIRLIK KALIBI!
+; ======================================================================
+@00000001_00000000
+11111000  ; Satır 0: ..##....
+10000100  ; Satır 1: .#..#...
+11111000  ; Satır 2: #....#..
+10000100  ; Satır 3: ######..
+10000100  ; Satır 4: #....#..
+11111000  ; Satır 5: #....#..

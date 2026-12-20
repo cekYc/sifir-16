@@ -1,0 +1,171 @@
+; ======================================================================
+; ADIM 6 (HEDEF 2): KLAVYE İLE CANLI YAZI YAZMA!
+; ======================================================================
+; Artık bilgisayarımız tek yönlü bir tabela değil — SENİNLE KONUŞUYOR!
+;
+; Nasıl çalışıyor?
+;   - Klavyeden bir tuşa bastığında donanım o tuşun SIFIR-KOD numarasını
+;     Çekmece 36864'e bırakır (0 = tuş yok).
+;   - Kendi SIFIR-KOD tablomuz:
+;       A = 1  | H = 8  | I = 9  | L = 12 | M = 13 | S = 19
+;       BOŞLUK = 27 | ! = 30
+;   - İşlemcimiz sürekli Çekmece 36864'ü dinler. Tuş gelince:
+;       1) Çekmece 36864'ü tekrar 0 yapar ("tuşu aldım!")
+;       2) ESITSE_ATLA ile hangi harf olduğuna karar verir
+;       3) RAM'deki IMLEC değişkenine bakıp sıradaki sütuna çizer!
+;
+; Çalıştırma:
+;   cargo run -- --run programs/08_klavye_yazi.sifir
+;   Pencere açılınca klavyeden yaz: HI SLM A!
+; ======================================================================
+
+BEKLE:
+    YUKLE R1, 36864         ; R1 = Klavye çekmecesi
+    OKU   R2, R1            ; R2 = Basılan tuşun kodu (0 ise tuş yok)
+    ATLA_S R2, BEKLE        ; R2 == 0 ise beklemeye devam et!
+
+    ; Tuşu aldık! Klavye çekmecesini 0'a çek (yeni tuşa hazır olsun):
+    YUKLE R0, 0
+    YAZ   R0, R1
+
+    ; Hangi tuşa basıldı? (Karar verme!)
+    ESITSE_ATLA R2, 1,  TUS_A
+    ESITSE_ATLA R2, 8,  TUS_H
+    ESITSE_ATLA R2, 9,  TUS_I
+    ESITSE_ATLA R2, 12, TUS_L
+    ESITSE_ATLA R2, 13, TUS_M
+    ESITSE_ATLA R2, 19, TUS_S
+    ESITSE_ATLA R2, 30, TUS_UNLEM
+    ESITSE_ATLA R2, 27, TUS_BOSLUK
+
+    ATLA BEKLE              ; Tanımlı olmayan tuşsa yok say, devam et
+
+TUS_A:
+    YUKLE R1, HARF_A
+    ATLA YAZ_VE_ILERLE
+
+TUS_H:
+    YUKLE R1, HARF_H
+    ATLA YAZ_VE_ILERLE
+
+TUS_I:
+    YUKLE R1, HARF_I
+    ATLA YAZ_VE_ILERLE
+
+TUS_L:
+    YUKLE R1, HARF_L
+    ATLA YAZ_VE_ILERLE
+
+TUS_M:
+    YUKLE R1, HARF_M
+    ATLA YAZ_VE_ILERLE
+
+TUS_S:
+    YUKLE R1, HARF_S
+    ATLA YAZ_VE_ILERLE
+
+TUS_UNLEM:
+    YUKLE R1, HARF_UNLEM
+    ATLA YAZ_VE_ILERLE
+
+TUS_BOSLUK:
+    YUKLE R1, HARF_BOSLUK
+    ATLA YAZ_VE_ILERLE
+
+; --- İMLECİN OLDUĞU YERE HARFİ ÇİZ VE İMLECİ 1 SAĞA KAYDIR ---
+YAZ_VE_ILERLE:
+    YUKLE R0, 32768         ; Ekran başlangıcı (Satır 0)
+    YUKLE R3, IMLEC         ; IMLEC değişkeninin çekmece adresi
+    OKU   R2, R3            ; R2 = şu anki sütun (0..15)
+    TOPLA R0, R2            ; R0 = 32768 + sütun (hedef harf kutusu!)
+    ARTIR R2, 1             ; Sonraki harf için sütunu +1 artır
+    ESITSE_ATLA R2, 16, IMLEC_BASA
+    ATLA IMLEC_KAYDET
+
+IMLEC_BASA:
+    YUKLE R2, 0             ; 16 harf dolunca başa sar
+
+IMLEC_KAYDET:
+    YAZ   R2, R3            ; Yeni imleç konumunu RAM'e kaydet
+    CAGIR HARF_CIZ          ; Harfi ekrana çiz! (R0=kutu, R1=kalıp)
+    ATLA  BEKLE             ; Yeni tuş bekle!
+
+; ======================================================================
+; FONKSİYON: HARF_CIZ (R0 = ekran kutusu, R1 = harf kalıbı)
+; ======================================================================
+HARF_CIZ:
+    YUKLE R3, 6
+DONGU:
+    OKU   R2, R1
+    YAZ   R2, R0
+    ARTIR R0, 16
+    ARTIR R1, 1
+    AZALT R3, 1
+    ATLA_SD R3, DONGU
+    DON
+
+; ======================================================================
+; DEĞİŞKENLER VE MİNİ FONT KÜTÜPHANESİ (Senin tasarladığın harflerle!)
+; ======================================================================
+IMLEC:
+    BAYT 0
+
+HARF_BOSLUK:
+    BAYT 0000_0000b, 0000_0000b, 0000_0000b
+    BAYT 0000_0000b, 0000_0000b, 0000_0000b
+
+HARF_A:
+    BAYT 0011_0000b
+    BAYT 0100_1000b
+    BAYT 1000_0100b
+    BAYT 1111_1100b
+    BAYT 1000_0100b
+    BAYT 1000_0100b
+
+HARF_H:
+    BAYT 1100_1100b
+    BAYT 1100_1100b
+    BAYT 1111_1100b
+    BAYT 1100_1100b
+    BAYT 1100_1100b
+    BAYT 1100_1100b
+
+HARF_I:
+    BAYT 0011_0000b
+    BAYT 0000_0000b
+    BAYT 0011_0000b
+    BAYT 0011_0000b
+    BAYT 0011_0000b
+    BAYT 0011_0000b
+
+HARF_L:
+    BAYT 1100_0000b
+    BAYT 1100_0000b
+    BAYT 1100_0000b
+    BAYT 1100_0000b
+    BAYT 1111_0000b
+    BAYT 1111_0000b
+
+HARF_M:
+    BAYT 0101_1000b
+    BAYT 1010_1100b
+    BAYT 1010_0100b
+    BAYT 1010_0100b
+    BAYT 1010_0100b
+    BAYT 1010_0100b
+
+HARF_S:
+    BAYT 0111_1000b
+    BAYT 1000_0100b
+    BAYT 0110_0000b
+    BAYT 0001_1000b
+    BAYT 1000_0100b
+    BAYT 0111_1000b
+
+HARF_UNLEM:
+    BAYT 0011_0000b
+    BAYT 0011_0000b
+    BAYT 0011_0000b
+    BAYT 0011_0000b
+    BAYT 0000_0000b
+    BAYT 0011_0000b

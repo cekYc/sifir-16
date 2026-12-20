@@ -1,0 +1,3639 @@
+; =============================================================================
+; BIR-DERLEYICI v1.0 (STAGE 1) — `.sifir` Assembly ile Yazilmis `.bir` Derleyicisi!
+; =============================================================================
+; Bu program dogrudan SIFIR-16 v3 islemcisi uzerinde calisir:
+;   - 0x9100 (KAYNAK_BAS) adresindeki ASCII `.bir` kaynak kodunu okur,
+;   - 0x5000 (CIKTI_BAS)  adresine calistirilabilir SIFIR-16 v3 makine kodu uretir,
+;   - 0x8F00 (POSTA_BAS)  adresine cikti boyutunu ve hata bilgisini yazar,
+;   - Ve `DUR` komutuyla temizce sonlanir!
+;
+; Hedef Program ABI (Derlenen `.bir` Programlari):
+;   - Kod   : 0x0000 .. 0x2FFF (12 KB) | 0x0000: CAGIR ana (3B) + DUR (1B)
+;   - Veri  : 0x3000+ (Global var / bayt / kelime dizileri)
+;   - Cerceve Isaretcisi (FP): R3 | Yigin (SP): 0xFFF0'dan asagi
+;   - GPU 4-arguman yedek FP : 0x8EFE
+; =============================================================================
+
+; ---- Bellek Haritasi Sabitleri (14.080 B Kod + 4.608 B Veri + 14.080 B Cikti = 32 KB) ----
+TANIM VERI_BAS       = 0x3700
+TANIM KOD_MAKS       = 0x3700
+TANIM CIKTI_BAS      = 0x4900
+TANIM POSTA_BOYUT    = 0x8F00
+TANIM POSTA_HATA     = 0x8F02
+TANIM POSTA_SATIR    = 0x8F04
+TANIM POSTA_SEM_SAY  = 0x8F06
+TANIM FP_YEDEK       = 0x8EFE
+TANIM KAYNAK_BAS     = 0x9100
+
+; ---- Tablo Limitleri ----
+TANIM HAVUZ_MAKS     = 2048
+TANIM SEM_MAKS       = 240
+TANIM YER_HAVUZ_MAKS = 256
+TANIM YER_MAKS       = 16
+TANIM YAMA_MAKS      = 96
+TANIM DONGU_MAKS     = 16
+TANIM KIR_MAKS       = 32
+
+; ---- Sembol Turleri ----
+TANIM SEM_SABIT      = 1
+TANIM SEM_VAR        = 2
+TANIM SEM_BAYT       = 3
+TANIM SEM_KELIME     = 4
+TANIM SEM_FONK       = 5
+
+; ---- Token Kodlari ----
+TANIM TOK_EOF        = 0
+TANIM TOK_ID         = 1
+TANIM TOK_SAYI       = 2
+TANIM TOK_METIN      = 3
+TANIM TOK_AC_PAR     = 10
+TANIM TOK_KAPA_PAR   = 11
+TANIM TOK_AC_SUS     = 12
+TANIM TOK_KAPA_SUS   = 13
+TANIM TOK_AC_KOS     = 14
+TANIM TOK_KAPA_KOS   = 15
+TANIM TOK_VIRGUL     = 16
+TANIM TOK_ARTI       = 20
+TANIM TOK_EKSI       = 21
+TANIM TOK_CARPI      = 22
+TANIM TOK_BOLU       = 23
+TANIM TOK_MOD        = 24
+TANIM TOK_VE_BIT     = 25
+TANIM TOK_VEYA_BIT   = 26
+TANIM TOK_XOR        = 27
+TANIM TOK_DEGIL_BIT  = 28
+TANIM TOK_UNLEM      = 29
+TANIM TOK_SOL_KAY    = 30
+TANIM TOK_SAG_KAY    = 31
+TANIM TOK_ATAMA      = 32
+TANIM TOK_ESIT       = 33
+TANIM TOK_ESIT_DEGIL = 34
+TANIM TOK_KUCUK      = 35
+TANIM TOK_BUYUK      = 36
+TANIM TOK_KUCUK_ESIT = 37
+TANIM TOK_BUYUK_ESIT = 38
+TANIM TOK_SABIT      = 40
+TANIM TOK_VAR        = 41
+TANIM TOK_BAYT       = 42
+TANIM TOK_KELIME     = 43
+TANIM TOK_IS         = 44
+TANIM TOK_YEREL      = 45
+TANIM TOK_EGER       = 46
+TANIM TOK_DEGILSE    = 47
+TANIM TOK_IKEN       = 48
+TANIM TOK_DON        = 49
+TANIM TOK_KIR        = 50
+TANIM TOK_DEVAM      = 51
+TANIM TOK_VE         = 52
+TANIM TOK_VEYA       = 53
+
+; ---- SIFIR-16 v3 Opcode Kodlari ----
+TANIM OP_DUR         = 0
+TANIM OP_YUKLE       = 1
+TANIM OP_YAZ         = 2
+TANIM OP_TOPLA       = 3
+TANIM OP_OKU         = 4
+TANIM OP_ARTIR       = 5
+TANIM OP_AZALT       = 6
+TANIM OP_ATLA_SD     = 7
+TANIM OP_CAGIR       = 8
+TANIM OP_DON         = 9
+TANIM OP_ATLA_S      = 10
+TANIM OP_ATLA        = 12
+TANIM OP_KOPYALA     = 16
+TANIM OP_OKU16       = 18
+TANIM OP_YAZ16       = 19
+TANIM OP_YIGINA_AT   = 20
+TANIM OP_YIGINDAN_AL = 21
+TANIM OP_SP_OKU      = 22
+TANIM OP_SP_YAZ      = 23
+TANIM OP_CIKAR       = 24
+TANIM OP_CARP        = 25
+TANIM OP_BOL         = 26
+TANIM OP_MOD         = 27
+TANIM OP_KARSILASTIR = 28
+TANIM OP_KARSILASTIR_S = 29
+TANIM OP_NEGATIF     = 30
+TANIM OP_MUTLAK      = 31
+TANIM OP_VE          = 32
+TANIM OP_VEYA        = 33
+TANIM OP_OZEL_VEYA   = 34
+TANIM OP_DEGIL       = 35
+TANIM OP_SOLA_KAYDIR = 36
+TANIM OP_SAGA_KAYDIR = 37
+TANIM OP_ATLA_ESIT   = 40
+TANIM OP_ATLA_DEGIL  = 41
+TANIM OP_ATLA_KUCUK  = 42
+TANIM OP_EKRAN_SIL   = 48
+TANIM OP_PIKSEL_YAK  = 49
+TANIM OP_PIKSEL_SONDUR = 50
+TANIM OP_PIKSEL_OKU  = 51
+TANIM OP_CIZGI_CIZ   = 52
+TANIM OP_KUTU_CIZ    = 53
+TANIM OP_KUTU_DOLDUR = 54
+TANIM OP_KARE_BEKLE  = 55
+TANIM OP_RASTGELE    = 56
+TANIM OP_ZAMAN_OKU   = 57
+TANIM OP_TUS_DURUMU  = 58
+TANIM OP_SES_CAL     = 59
+TANIM OP_BLOK_KOPYALA = 60
+TANIM OP_BLOK_DOLDUR = 61
+TANIM OP_EKRAN_GUNCELLE = 62
+TANIM OP_SINUS       = 63
+
+; 2-bit kosul onekli YUKLE komut baytlari: [KK][000001]
+TANIM OP_ESIT_YUKLE  = 65     ; 01_000001 -> ?ESIT YUKLE
+TANIM OP_DEGIL_YUKLE = 129    ; 10_000001 -> ?DEGIL YUKLE
+TANIM OP_KUCUK_YUKLE = 193    ; 11_000001 -> ?KUCUK YUKLE
+
+; ---- Hata Kodlari ----
+TANIM ERR_KARAKTER   = 1
+TANIM ERR_SOZDIZIMI  = 2
+TANIM ERR_TIRNAK     = 3
+TANIM ERR_TABLO_DOLU = 4
+TANIM ERR_TANIMSIZ   = 5
+TANIM ERR_FONK_YOK   = 6
+TANIM ERR_ANA_YOK    = 7
+TANIM ERR_DONGU_DISI = 8
+TANIM ERR_KOD_DOLU   = 9
+TANIM ERR_YAMA_DOLU  = 10
+TANIM ERR_ATAMA      = 11
+TANIM ERR_SABIT_BEK  = 12
+TANIM ERR_YEREL_DOLU = 13
+TANIM ERR_TEKRAR     = 14
+TANIM ERR_ARG_SAYISI = 15
+
+; =============================================================================
+; 1. ANA GIRIS NOKTASI
+; =============================================================================
+BASLA:
+    ; Durum degiskenlerini baslat
+    YUKLE R0, KAYNAK_BAS
+    YUKLE R1, G_KAY_PTR
+    YAZ16 R0, R1
+
+    YUKLE R0, 1
+    YUKLE R1, G_SATIR
+    YAZ16 R0, R1
+
+    YUKLE R0, 0
+    YUKLE R1, G_KOD_POS
+    YAZ16 R0, R1
+    YUKLE R1, G_HAVUZ_POS
+    YAZ16 R0, R1
+    YUKLE R1, G_SEM_SAY
+    YAZ16 R0, R1
+    YUKLE R1, G_YAMA_SAY
+    YAZ16 R0, R1
+    YUKLE R1, G_DONGU_DER
+    YAZ16 R0, R1
+    YUKLE R1, G_KIR_SAY
+    YAZ16 R0, R1
+    YUKLE R1, G_YER_SAY
+    YAZ16 R0, R1
+    YUKLE R1, G_CERCEVE
+    YAZ16 R0, R1
+    YUKLE R1, G_SON_ETIKET
+    YAZ16 R0, R1
+
+    YUKLE R0, VERI_BAS
+    YUKLE R1, G_VERI_POS
+    YAZ16 R0, R1
+
+    ; Baslangic basligi: 0x0000 -> CAGIR 0x0000 (sonra `ana`'ya yamanacak!) + DUR
+    YUKLE R0, OP_CAGIR
+    YUKLE R1, 0
+    CAGIR YAY_ADR
+    YUKLE R0, OP_DUR
+    CAGIR YAY8
+
+    ; Ilk tokeni oku
+    CAGIR SONRAKI_TOK
+
+UST_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_EOF
+    ATLA_ESIT UST_BITTI
+
+    KARSILASTIR_S R0, TOK_SABIT
+    ATLA_ESIT UST_SABIT_YOL
+    KARSILASTIR_S R0, TOK_VAR
+    ATLA_ESIT UST_VAR_YOL
+    KARSILASTIR_S R0, TOK_BAYT
+    ATLA_ESIT UST_BAYT_YOL
+    KARSILASTIR_S R0, TOK_KELIME
+    ATLA_ESIT UST_KELIME_YOL
+    KARSILASTIR_S R0, TOK_IS
+    ATLA_ESIT UST_IS_YOL
+
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+
+UST_SABIT_YOL:
+    CAGIR UST_SABIT
+    ATLA UST_DONGU
+UST_VAR_YOL:
+    CAGIR UST_VAR
+    ATLA UST_DONGU
+UST_BAYT_YOL:
+    CAGIR UST_BAYT
+    ATLA UST_DONGU
+UST_KELIME_YOL:
+    CAGIR UST_KELIME
+    ATLA UST_DONGU
+UST_IS_YOL:
+    CAGIR UST_IS
+    ATLA UST_DONGU
+
+UST_BITTI:
+    ; 1) Tum ileri fonksiyon cagrilarini yama!
+    YUKLE R0, 0
+    YUKLE R1, G_YAMA_SAY
+    OKU16 R2, R1               ; R2 = yama_say
+YAMA_DONGU:
+    KARSILASTIR R0, R2
+    ATLA_ESIT YAMA_BITTI
+    YIGINA_AT R0
+    YIGINA_AT R2
+
+    ; sem_idx = T_YAMA_SEM[i]
+    KOPYALA R1, R0
+    SOLA_KAYDIR R1, 1
+    YUKLE R3, T_YAMA_SEM
+    TOPLA R3, R1
+    OKU16 R3, R3               ; R3 = sem_idx
+
+    ; sem_ek[sem_idx] == 1 mi? (fonksiyon tanimlanmis mi?)
+    YUKLE R2, T_SEM_EK
+    TOPLA R2, R3
+    OKU R2, R2
+    KARSILASTIR_S R2, 1
+    ATLA_ESIT YAMA_TANIMLI
+    YUKLE R0, ERR_FONK_YOK
+    ATLA HATA_VER
+
+YAMA_TANIMLI:
+    ; hedef = T_SEM_DEG[sem_idx]
+    KOPYALA R2, R3
+    SOLA_KAYDIR R2, 1
+    YUKLE R3, T_SEM_DEG
+    TOPLA R3, R2
+    OKU16 R2, R3               ; R2 = hedef adres
+
+    ; yer = T_YAMA_YER[i] (R1 hala i*2!)
+    YUKLE R3, T_YAMA_YER
+    TOPLA R3, R1
+    OKU16 R0, R3               ; R0 = yer
+    KOPYALA R1, R2             ; R1 = hedef
+    CAGIR YAMA16
+
+    YIGINDAN_AL R2
+    YIGINDAN_AL R0
+    ARTIR R0, 1
+    ATLA YAMA_DONGU
+
+YAMA_BITTI:
+    ; 2) `ana` fonksiyonunu bul ve 0x0001 adresine (CAGIR ana) yama!
+    YUKLE R0, STR_ANA
+    CAGIR SEM_BUL              ; R0 = idx veya 0xFFFF
+    KARSILASTIR R0, R0         ; 0xFFFF kontrolu
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_ESIT ANA_BULUNAMADI
+
+    ; tur == SEM_FONK ve ek == 1 mi?
+    YUKLE R1, T_SEM_TUR
+    TOPLA R1, R0
+    OKU R1, R1
+    KARSILASTIR_S R1, SEM_FONK
+    ATLA_DEGIL ANA_BULUNAMADI
+    YUKLE R1, T_SEM_EK
+    TOPLA R1, R0
+    OKU R1, R1
+    KARSILASTIR_S R1, 1
+    ATLA_DEGIL ANA_BULUNAMADI
+
+    ; hedef = T_SEM_DEG[idx]
+    SOLA_KAYDIR R0, 1
+    YUKLE R1, T_SEM_DEG
+    TOPLA R1, R0
+    OKU16 R1, R1               ; R1 = ana adresi
+    YUKLE R0, 1                ; 0x0001 (CAGIR ana'nin 16-bit adres yeri)
+    CAGIR YAMA16
+
+    ; 3) Posta kutusunu doldur ve basariyla DUR!
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    YUKLE R1, POSTA_BOYUT
+    YAZ16 R0, R1
+
+    YUKLE R0, 0
+    YUKLE R1, POSTA_HATA
+    YAZ16 R0, R1
+
+    YUKLE R1, G_SEM_SAY
+    OKU16 R0, R1
+    YUKLE R1, POSTA_SEM_SAY
+    YAZ16 R0, R1
+    DUR
+
+ANA_BULUNAMADI:
+    YUKLE R0, ERR_ANA_YOK
+    ATLA HATA_VER
+
+; =============================================================================
+; 2. HATA VE KOD URETIMI (EMITTER) YARDIMCILARI
+; =============================================================================
+
+; HATA_VER: R0 = hata kodu -> posta kutusuna yaz ve DUR!
+HATA_VER:
+    YUKLE R1, POSTA_HATA
+    YAZ16 R0, R1
+    YUKLE R1, G_SATIR
+    OKU16 R0, R1
+    YUKLE R1, POSTA_SATIR
+    YAZ16 R0, R1
+    YUKLE R0, 0
+    YUKLE R1, POSTA_BOYUT
+    YAZ16 R0, R1
+    DUR
+
+; YAY8: R0 = tek bayt -> CIKTI_BAS + kod_pos
+YAY8:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YUKLE R1, G_KOD_POS
+    OKU16 R2, R1               ; R2 = kod_pos
+    YUKLE R1, KOD_MAKS
+    KARSILASTIR R2, R1
+    ATLA_KUCUK YAY8_TAMAM
+    YUKLE R0, ERR_KOD_DOLU
+    ATLA HATA_VER
+YAY8_TAMAM:
+    YUKLE R1, CIKTI_BAS
+    TOPLA R1, R2               ; R1 = CIKTI_BAS + kod_pos
+    YAZ R0, R1
+    ARTIR R2, 1
+    YUKLE R1, G_KOD_POS
+    YAZ16 R2, R1
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    DON
+
+; YAY16: R0 = 16-bit Big-Endian deger
+YAY16:
+    YIGINA_AT R0
+    SAGA_KAYDIR R0, 8
+    CAGIR YAY8
+    YIGINDAN_AL R0
+    YIGINA_AT R1
+    YUKLE R1, 255
+    VE R0, R1
+    YIGINDAN_AL R1
+    CAGIR YAY8
+    DON
+
+; YAMA16: R0 = kod icindeki ofset, R1 = 16-bit deger (G_SON_ETIKET gunceller)
+YAMA16:
+    YIGINA_AT R2
+    YIGINA_AT R3
+    YUKLE R2, CIKTI_BAS
+    TOPLA R2, R0
+    YAZ16 R1, R2
+    YUKLE R2, G_SON_ETIKET
+    OKU16 R3, R2
+    KARSILASTIR R3, R1
+    ?KUCUK YAZ16 R1, R2
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    DON
+
+; SABIT_RHS_MI: R0 = rhs_bas -> kod_pos==rhs_bas+4 ve [rhs_bas]==OP_YUKLE ve [rhs_bas+1]==0 ise R0=1, R1=imm16!
+SABIT_RHS_MI:
+    YIGINA_AT R2
+    YIGINA_AT R3
+    KOPYALA R3, R0             ; R3 = rhs_bas
+    YUKLE R2, G_KOD_POS
+    OKU16 R1, R2               ; R1 = kod_pos
+    KOPYALA R2, R3
+    ARTIR R2, 4
+    KARSILASTIR R1, R2
+    ATLA_DEGIL SRM_HAYIR
+    YUKLE R2, CIKTI_BAS
+    TOPLA R2, R3               ; R2 = CIKTI_BAS + rhs_bas
+    OKU R0, R2
+    KARSILASTIR_S R0, OP_YUKLE
+    ATLA_DEGIL SRM_HAYIR
+    OKU_OFSET R0, R2, 1
+    KARSILASTIR_S R0, 0
+    ATLA_DEGIL SRM_HAYIR
+    ARTIR R2, 2
+    OKU16 R1, R2               ; R1 = imm16!
+    ; Otomatik geri sar: G_KOD_POS = rhs_bas - 2 (YIGINA_AT R0 + YUKLE R0, imm silinir!)
+    AZALT R3, 2
+    YUKLE R2, G_KOD_POS
+    YAZ16 R3, R2
+    YUKLE R0, 1
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    DON
+SRM_HAYIR:
+    YUKLE R0, 0
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    DON
+
+; YAY_YANLIS_ATLA: eger/iken kosulundan hemen sonra optimum atlama yayar -> R0 = yama ofseti
+YAY_YANLIS_ATLA:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YIGINA_AT R3
+    YUKLE R1, G_KOD_POS
+    OKU16 R2, R1               ; R2 = kod_pos
+    YUKLE R1, G_SON_ETIKET
+    OKU16 R3, R1
+    ARTIR R3, 8
+    KARSILASTIR R2, R3
+    ATLA_KUCUK YYA_GENEL
+    ; p = CIKTI_BAS + kod_pos - 8
+    KOPYALA R3, R2
+    AZALT R3, 8
+    YUKLE R1, CIKTI_BAS
+    TOPLA R3, R1               ; R3 = p
+    OKU R0, R3
+    KARSILASTIR_S R0, OP_YUKLE
+    ATLA_DEGIL YYA_GENEL
+    OKU_OFSET R0, R3, 1
+    KARSILASTIR_S R0, 0
+    ATLA_DEGIL YYA_GENEL
+    OKU_OFSET R0, R3, 5
+    KARSILASTIR_S R0, 0
+    ATLA_DEGIL YYA_GENEL
+    ; v0 = oku16(p+2), v1 = oku16(p+6), b4 = oku8(p+4)
+    KOPYALA R1, R3
+    ARTIR R1, 2
+    OKU16 R0, R1               ; R0 = v0
+    ARTIR R1, 4
+    OKU16 R1, R1               ; R1 = v1
+    KARSILASTIR_S R0, 0
+    ATLA_DEGIL YYA_TERS
+    KARSILASTIR_S R1, 1
+    ATLA_DEGIL YYA_GENEL
+    OKU_OFSET R0, R3, 4        ; b4
+    KARSILASTIR_S R0, OP_ESIT_YUKLE
+    ATLA_ESIT YYA_ATLA_DEGIL
+    KARSILASTIR_S R0, OP_DEGIL_YUKLE
+    ATLA_ESIT YYA_ATLA_ESIT
+    ATLA YYA_GENEL
+YYA_TERS:
+    KARSILASTIR_S R0, 1
+    ATLA_DEGIL YYA_GENEL
+    KARSILASTIR_S R1, 0
+    ATLA_DEGIL YYA_GENEL
+    OKU_OFSET R0, R3, 4
+    KARSILASTIR_S R0, OP_KUCUK_YUKLE
+    ATLA_DEGIL YYA_GENEL
+    ; <= veya >= : C==1 ise yanlis -> OP_ATLA_KUCUK!
+    YUKLE R0, OP_ATLA_KUCUK
+    ATLA YYA_GERI_SAR
+YYA_ATLA_DEGIL:
+    YUKLE R0, OP_ATLA_DEGIL
+    ATLA YYA_GERI_SAR
+YYA_ATLA_ESIT:
+    YUKLE R0, OP_ATLA_ESIT
+YYA_GERI_SAR:
+    AZALT R2, 8
+    YUKLE R1, G_KOD_POS
+    YAZ16 R2, R1               ; 8 bayt geri sar!
+    YUKLE R1, 0
+    CAGIR YAY_ADR
+    ATLA YYA_BITTI
+YYA_GENEL:
+    YUKLE R0, OP_ATLA_S
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+YYA_BITTI:
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    AZALT R0, 2
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    DON
+
+; YAY_OP1: R0 = op, R1 = r1 (0..3)
+YAY_OP1:
+    YIGINA_AT R1
+    CAGIR YAY8
+    YIGINDAN_AL R0
+    SOLA_KAYDIR R0, 6
+    CAGIR YAY8
+    DON
+
+; YAY_OP2: R0 = op, R1 = r1, R2 = r2
+YAY_OP2:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    CAGIR YAY8
+    YIGINDAN_AL R2
+    YIGINDAN_AL R0
+    SOLA_KAYDIR R0, 6
+    SOLA_KAYDIR R2, 4
+    VEYA R0, R2
+    CAGIR YAY8
+    DON
+
+; YAY_OP3: R0 = op, R1 = r1, R2 = r2, R3 = r3
+YAY_OP3:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YIGINA_AT R3
+    CAGIR YAY8
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R0
+    SOLA_KAYDIR R0, 6
+    SOLA_KAYDIR R2, 4
+    SOLA_KAYDIR R3, 2
+    VEYA R0, R2
+    VEYA R0, R3
+    CAGIR YAY8
+    DON
+
+; YAY_OP1_S8: R0 = op, R1 = r1, R2 = imm8
+YAY_OP1_S8:
+    YIGINA_AT R2
+    CAGIR YAY_OP1
+    YIGINDAN_AL R0
+    CAGIR YAY8
+    DON
+
+; YAY_OP1_S16: R0 = op, R1 = r1, R2 = val16
+YAY_OP1_S16:
+    YIGINA_AT R2
+    CAGIR YAY_OP1
+    YIGINDAN_AL R0
+    CAGIR YAY16
+    DON
+
+; YAY_ADR: R0 = op, R1 = adr16
+YAY_ADR:
+    YIGINA_AT R1
+    CAGIR YAY8
+    YIGINDAN_AL R0
+    CAGIR YAY16
+    DON
+
+; YAY_YEREL_ADR: R0 = isaretli ofset -> R1 = FP + ofset komutlarini yayar
+YAY_YEREL_ADR:
+    YIGINA_AT R0
+    ; KOPYALA R1, R3
+    YUKLE R0, OP_KOPYALA
+    YUKLE R1, 1
+    YUKLE R2, 3
+    CAGIR YAY_OP2
+    YIGINDAN_AL R0
+    YUKLE R1, 32768
+    KARSILASTIR R0, R1
+    ATLA_KUCUK YYA_POZ
+    ; Negatif ofset -> AZALT R1, -ofset
+    NEGATIF R0
+    KOPYALA R2, R0
+    YUKLE R0, OP_AZALT
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S8
+    DON
+YYA_POZ:
+    KOPYALA R2, R0
+    YUKLE R0, OP_ARTIR
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S8
+    DON
+
+; YAY_DON: fonksiyon epilogu + DON yayar (R0 donus degerini bozmaz!)
+YAY_DON:
+    YUKLE R1, G_CERCEVE
+    OKU16 R0, R1
+    KARSILASTIR_S R0, 0
+    ATLA_ESIT YAY_DON_BASIT
+    ; SP_YAZ R3
+    YUKLE R0, OP_SP_YAZ
+    YUKLE R1, 3
+    CAGIR YAY_OP1
+    ; YIGINDAN_AL R3
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 3
+    CAGIR YAY_OP1
+YAY_DON_BASIT:
+    YUKLE R0, OP_DON
+    CAGIR YAY8
+    DON
+
+; =============================================================================
+; 3. METIN VE SEMBOL TABLOSU YARDIMCILARI
+; =============================================================================
+
+; STR_ESIT: R0 = s1 adresi, R1 = s2 adresi -> R0 = 1 (esit) veya 0 (degil)
+STR_ESIT:
+    YIGINA_AT R2
+    YIGINA_AT R3
+SE_DONGU:
+    OKU R2, R0
+    OKU R3, R1
+    KARSILASTIR R2, R3
+    ATLA_DEGIL SE_HAYIR
+    KARSILASTIR_S R2, 0
+    ATLA_ESIT SE_EVET
+    ARTIR R0, 1
+    ARTIR R1, 1
+    ATLA SE_DONGU
+SE_EVET:
+    YUKLE R0, 1
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    DON
+SE_HAYIR:
+    YUKLE R0, 0
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    DON
+
+; STR_KOPYALA: R0 = hedef, R1 = kaynak -> 0 dahil kopyalar, R0 = kopyalanan bayt (0 dahil)
+STR_KOPYALA:
+    YIGINA_AT R2
+    YIGINA_AT R3
+    YUKLE R3, 0
+SK_DONGU:
+    OKU R2, R1
+    YAZ R2, R0
+    ARTIR R0, 1
+    ARTIR R1, 1
+    ARTIR R3, 1
+    KARSILASTIR_S R2, 0
+    ATLA_DEGIL SK_DONGU
+    KOPYALA R0, R3
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    DON
+
+; HAVUZ_EKLE: R0 = kaynak string -> G_HAVUZ'a ekler, R0 = havuz ofseti (u16)
+HAVUZ_EKLE:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YIGINA_AT R3
+    KOPYALA R1, R0             ; R1 = kaynak
+    ; Uzunluk olc
+    KOPYALA R2, R1
+    YUKLE R3, 1                ; 0 dahil
+HE_UZUN:
+    OKU R0, R2
+    KARSILASTIR_S R0, 0
+    ATLA_ESIT HE_UZUN_OK
+    ARTIR R2, 1
+    ARTIR R3, 1
+    ATLA HE_UZUN
+HE_UZUN_OK:
+    YUKLE R2, G_HAVUZ_POS
+    OKU16 R0, R2               ; R0 = eski pos
+    KOPYALA R2, R0
+    TOPLA R2, R3               ; yeni pos
+    YIGINA_AT R0               ; eski pos sakla
+    YUKLE R0, HAVUZ_MAKS
+    KARSILASTIR R0, R2         ; HAVUZ_MAKS < yeni_pos ise dolu!
+    ATLA_KUCUK HE_DOLU
+    YIGINDAN_AL R0             ; eski pos
+    YIGINA_AT R0
+    ; hedef = T_ISIM_HAVUZ + eski_pos
+    YUKLE R3, T_ISIM_HAVUZ
+    TOPLA R0, R3
+    ; R1 hala kaynak
+    CAGIR STR_KOPYALA
+    ; G_HAVUZ_POS = R2 (yeni pos)
+    YUKLE R3, G_HAVUZ_POS
+    YAZ16 R2, R3
+    YIGINDAN_AL R0             ; eski pos doner!
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    DON
+HE_DOLU:
+    YUKLE R0, ERR_TABLO_DOLU
+    ATLA HATA_VER
+
+; SEM_BUL: R0 = aranacak ad -> R0 = indeks veya 0xFFFF
+SEM_BUL:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YIGINA_AT R3
+    KOPYALA R3, R0             ; R3 = aranacak ad
+    YUKLE R0, G_SEM_SAY
+    OKU16 R2, R0               ; R2 = sem_say
+    YUKLE R1, 0                ; R1 = i
+SB_DONGU:
+    KARSILASTIR R1, R2
+    ATLA_ESIT SB_YOK
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YIGINA_AT R3
+    ; ad_adr = T_ISIM_HAVUZ + T_SEM_AD[i]
+    SOLA_KAYDIR R1, 1
+    YUKLE R0, T_SEM_AD
+    TOPLA R0, R1
+    OKU16 R0, R0
+    YUKLE R1, T_ISIM_HAVUZ
+    TOPLA R0, R1               ; R0 = tablodaki ad
+    KOPYALA R1, R3             ; R1 = aranan ad
+    CAGIR STR_ESIT
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    KARSILASTIR_S R0, 1
+    ATLA_ESIT SB_BULUNDU
+    ARTIR R1, 1
+    ATLA SB_DONGU
+SB_BULUNDU:
+    KOPYALA R0, R1
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    DON
+SB_YOK:
+    YUKLE R0, 0xFFFF
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    DON
+
+; SEM_EKLE: R0 = ad_ptr, R1 = tur, R2 = deger, R3 = ek -> R0 = yeni indeks
+SEM_EKLE:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YIGINA_AT R3
+    ; Limit kontrolu
+    YIGINA_AT R0
+    YUKLE R1, G_SEM_SAY
+    OKU16 R0, R1
+    YUKLE R2, SEM_MAKS
+    KARSILASTIR R0, R2
+    ATLA_KUCUK SE_YER_VAR
+    YUKLE R0, ERR_TABLO_DOLU
+    ATLA HATA_VER
+SE_YER_VAR:
+    ; R0 = idx
+    KOPYALA R3, R0             ; R3 = idx
+    YIGINDAN_AL R0             ; R0 = ad_ptr
+    CAGIR HAVUZ_EKLE           ; R0 = havuz_ofset
+    ; T_SEM_AD[idx] = havuz_ofset
+    KOPYALA R1, R3
+    SOLA_KAYDIR R1, 1
+    YUKLE R2, T_SEM_AD
+    TOPLA R2, R1
+    YAZ16 R0, R2
+    ; T_SEM_EK[idx] = ek (yigindan)
+    YIGINDAN_AL R0             ; ek
+    YUKLE R2, T_SEM_EK
+    TOPLA R2, R3
+    YAZ R0, R2
+    ; T_SEM_DEG[idx] = deger (yigindan)
+    YIGINDAN_AL R0             ; deger
+    YUKLE R2, T_SEM_DEG
+    TOPLA R2, R1
+    YAZ16 R0, R2
+    ; T_SEM_TUR[idx] = tur (yigindan)
+    YIGINDAN_AL R0             ; tur
+    YUKLE R2, T_SEM_TUR
+    TOPLA R2, R3
+    YAZ R0, R2
+    ; G_SEM_SAY = idx + 1
+    KOPYALA R0, R3
+    ARTIR R3, 1
+    YUKLE R1, G_SEM_SAY
+    YAZ16 R3, R1
+    DON                        ; R0 = idx
+
+; YEREL_BUL: R0 = aranan ad -> R0 = indeks veya 0xFFFF
+YEREL_BUL:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YIGINA_AT R3
+    KOPYALA R3, R0
+    YUKLE R0, G_YER_SAY
+    OKU16 R2, R0
+    YUKLE R1, 0
+YB_DONGU:
+    KARSILASTIR R1, R2
+    ATLA_ESIT YB_YOK
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YIGINA_AT R3
+    SOLA_KAYDIR R1, 1
+    YUKLE R0, T_YER_AD
+    TOPLA R0, R1
+    OKU16 R0, R0
+    YUKLE R1, T_YER_HAVUZ
+    TOPLA R0, R1
+    KOPYALA R1, R3
+    CAGIR STR_ESIT
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    KARSILASTIR_S R0, 1
+    ATLA_ESIT YB_BULUNDU
+    ARTIR R1, 1
+    ATLA YB_DONGU
+YB_BULUNDU:
+    KOPYALA R0, R1
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    DON
+YB_YOK:
+    YUKLE R0, 0xFFFF
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    DON
+
+; YEREL_EKLE: R0 = ad_ptr, R1 = ofset -> R0 = idx
+YEREL_EKLE:
+    YIGINA_AT R1               ; ofset
+    YIGINA_AT R0               ; ad_ptr
+    YUKLE R2, G_YER_SAY
+    OKU16 R3, R2
+    KARSILASTIR_S R3, YER_MAKS
+    ATLA_KUCUK YE_YER_VAR
+    YUKLE R0, ERR_YEREL_DOLU
+    ATLA HATA_VER
+YE_YER_VAR:
+    ; Yerel havuza kopyala
+    YIGINDAN_AL R1             ; ad_ptr
+    YUKLE R2, G_YER_HPOS
+    OKU16 R0, R2               ; R0 = eski yerel havuz pos
+    YIGINA_AT R0               ; sakla
+    ; Hedef = T_YER_HAVUZ + pos
+    YUKLE R2, T_YER_HAVUZ
+    TOPLA R0, R2
+    CAGIR STR_KOPYALA          ; R0 = kopyalanan uzunluk
+    YUKLE R2, G_YER_HPOS
+    OKU16 R1, R2
+    TOPLA R1, R0               ; yeni hpos
+    YUKLE R0, YER_HAVUZ_MAKS
+    KARSILASTIR R0, R1
+    ATLA_KUCUK YE_DOLU
+    YAZ16 R1, R2               ; G_YER_HPOS guncelle
+
+    YIGINDAN_AL R0             ; eski yerel havuz pos
+    ; T_YER_AD[idx] = eski pos
+    KOPYALA R1, R3
+    SOLA_KAYDIR R1, 1
+    YUKLE R2, T_YER_AD
+    TOPLA R2, R1
+    YAZ16 R0, R2
+    ; T_YER_OFSET[idx] = ofset
+    YIGINDAN_AL R0             ; ofset
+    YUKLE R2, T_YER_OFSET
+    TOPLA R2, R1
+    YAZ16 R0, R2
+    ; G_YER_SAY = idx + 1
+    KOPYALA R0, R3
+    ARTIR R3, 1
+    YUKLE R2, G_YER_SAY
+    YAZ16 R3, R2
+    DON
+YE_DOLU:
+    YUKLE R0, ERR_YEREL_DOLU
+    ATLA HATA_VER
+
+; =============================================================================
+; 4. SOZCUK AYIRICI (LEXER)
+; =============================================================================
+
+; KARAKTER_OKU: mevcut kaynak baytini R0'a okur (imleci ilerletmez, R1/R2/R3 bozmaz)
+KARAKTER_OKU:
+    YIGINA_AT R1
+    YUKLE R1, G_KAY_PTR
+    OKU16 R1, R1
+    OKU R0, R1
+    YIGINDAN_AL R1
+    DON
+
+; KARAKTER_AL: mevcut kaynak baytini R0'a okur ve imleci +1 ilerletir (R1/R2/R3 bozmaz)
+KARAKTER_AL:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YUKLE R2, G_KAY_PTR
+    OKU16 R1, R2
+    OKU R0, R1
+    KARSILASTIR_S R0, 0
+    ATLA_ESIT KA_SON
+    ARTIR R1, 1
+    YAZ16 R1, R2
+    KARSILASTIR_S R0, '\n'
+    ATLA_DEGIL KA_SON
+    YUKLE R2, G_SATIR
+    OKU16 R1, R2
+    ARTIR R1, 1
+    YAZ16 R1, R2
+KA_SON:
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    DON
+
+; KACIS_COZ: `\` sonrasi karakteri okuyup R0'a cevirir
+KACIS_COZ:
+    CAGIR KARAKTER_AL
+    KARSILASTIR_S R0, 'n'
+    ATLA_ESIT KC_N
+    KARSILASTIR_S R0, 'r'
+    ATLA_ESIT KC_R
+    KARSILASTIR_S R0, 't'
+    ATLA_ESIT KC_T
+    KARSILASTIR_S R0, '0'
+    ATLA_ESIT KC_0
+    DON                        ; \' \" \\ oldugu gibi doner
+KC_N:
+    YUKLE R0, 10
+    DON
+KC_R:
+    YUKLE R0, 13
+    DON
+KC_T:
+    YUKLE R0, 9
+    DON
+KC_0:
+    YUKLE R0, 0
+    DON
+
+; HARF_MI: R0 = c -> R0 = 1 (a..z, A..Z, '_') veya 0
+HARF_MI:
+    KARSILASTIR_S R0, '_'
+    ATLA_ESIT HM_EVET
+    KARSILASTIR_S R0, 'a'
+    ATLA_KUCUK HM_BUYUK
+    KARSILASTIR_S R0, 'z'
+    ATLA_BUYUK HM_HAYIR
+    ATLA HM_EVET
+HM_BUYUK:
+    KARSILASTIR_S R0, 'A'
+    ATLA_KUCUK HM_HAYIR
+    KARSILASTIR_S R0, 'Z'
+    ATLA_BUYUK HM_HAYIR
+HM_EVET:
+    YUKLE R0, 1
+    DON
+HM_HAYIR:
+    YUKLE R0, 0
+    DON
+
+; RAKAM_MI: R0 = c -> R0 = 1 ('0'..'9') veya 0
+RAKAM_MI:
+    KARSILASTIR_S R0, '0'
+    ATLA_KUCUK RM_HAYIR
+    KARSILASTIR_S R0, '9'
+    ATLA_BUYUK RM_HAYIR
+    YUKLE R0, 1
+    DON
+RM_HAYIR:
+    YUKLE R0, 0
+    DON
+
+; SONRAKI_TOK: bir sonraki tokeni okuyup G_TOK, G_TOK_SAYI, T_TOK_METIN'e yazar
+SONRAKI_TOK:
+    YIGINA_AT R1
+    YIGINA_AT R2
+    YIGINA_AT R3
+
+LEX_BOSLUK:
+    CAGIR KARAKTER_OKU
+    KARSILASTIR_S R0, ' '
+    ATLA_ESIT LEX_ATLA
+    KARSILASTIR_S R0, '\t'
+    ATLA_ESIT LEX_ATLA
+    KARSILASTIR_S R0, '\r'
+    ATLA_ESIT LEX_ATLA
+    KARSILASTIR_S R0, '\n'
+    ATLA_ESIT LEX_ATLA
+    KARSILASTIR_S R0, '#'
+    ATLA_ESIT LEX_YORUM
+    ATLA LEX_BASLA
+
+LEX_ATLA:
+    CAGIR KARAKTER_AL
+    ATLA LEX_BOSLUK
+
+LEX_YORUM:
+    CAGIR KARAKTER_AL
+    KARSILASTIR_S R0, 0
+    ATLA_ESIT LEX_BOSLUK
+    KARSILASTIR_S R0, '\n'
+    ATLA_ESIT LEX_BOSLUK
+    ATLA LEX_YORUM
+
+LEX_BASLA:
+    KARSILASTIR_S R0, 0
+    ATLA_DEGIL LEX_DEGIL_EOF
+    YUKLE R0, TOK_EOF
+    ATLA LEX_BITIR
+
+LEX_DEGIL_EOF:
+    ; Harf veya '_' -> Tanimlayici / Anahtar kelime
+    KOPYALA R3, R0
+    CAGIR HARF_MI
+    KARSILASTIR_S R0, 1
+    ATLA_ESIT LEX_ID
+
+    ; Rakam -> Sayi (ondalik veya 0x hex)
+    KOPYALA R0, R3
+    CAGIR RAKAM_MI
+    KARSILASTIR_S R0, 1
+    ATLA_ESIT LEX_SAYI
+
+    ; Karakter sabiti '...'
+    KARSILASTIR_S R3, '\''
+    ATLA_ESIT LEX_KARAKTER
+
+    ; Metin sabiti "..."
+    KARSILASTIR_S R3, '"'
+    ATLA_ESIT LEX_METIN
+
+    ; Noktalama ve operatorler
+    CAGIR KARAKTER_AL          ; R0 = ilk karakter
+    KARSILASTIR_S R0, '('
+    ATLA_ESIT LT_AC_PAR
+    KARSILASTIR_S R0, ')'
+    ATLA_ESIT LT_KAPA_PAR
+    KARSILASTIR_S R0, '{'
+    ATLA_ESIT LT_AC_SUS
+    KARSILASTIR_S R0, '}'
+    ATLA_ESIT LT_KAPA_SUS
+    KARSILASTIR_S R0, '['
+    ATLA_ESIT LT_AC_KOS
+    KARSILASTIR_S R0, ']'
+    ATLA_ESIT LT_KAPA_KOS
+    KARSILASTIR_S R0, ','
+    ATLA_ESIT LT_VIRGUL
+    KARSILASTIR_S R0, '+'
+    ATLA_ESIT LT_ARTI
+    KARSILASTIR_S R0, '-'
+    ATLA_ESIT LT_EKSI
+    KARSILASTIR_S R0, '*'
+    ATLA_ESIT LT_CARPI
+    KARSILASTIR_S R0, '/'
+    ATLA_ESIT LT_BOLU
+    KARSILASTIR_S R0, '%'
+    ATLA_ESIT LT_MOD
+    KARSILASTIR_S R0, '&'
+    ATLA_ESIT LT_VE_BIT
+    KARSILASTIR_S R0, '|'
+    ATLA_ESIT LT_VEYA_BIT
+    KARSILASTIR_S R0, '^'
+    ATLA_ESIT LT_XOR
+    KARSILASTIR_S R0, '~'
+    ATLA_ESIT LT_DEGIL_BIT
+    KARSILASTIR_S R0, '='
+    ATLA_ESIT LT_ESIT_KONT
+    KARSILASTIR_S R0, '!'
+    ATLA_ESIT LT_UNLEM_KONT
+    KARSILASTIR_S R0, '<'
+    ATLA_ESIT LT_KUCUK_KONT
+    KARSILASTIR_S R0, '>'
+    ATLA_ESIT LT_BUYUK_KONT
+
+    YUKLE R0, ERR_KARAKTER
+    ATLA HATA_VER
+
+LT_AC_PAR:    YUKLE R0, TOK_AC_PAR
+              ATLA LEX_BITIR
+LT_KAPA_PAR:  YUKLE R0, TOK_KAPA_PAR
+              ATLA LEX_BITIR
+LT_AC_SUS:    YUKLE R0, TOK_AC_SUS
+              ATLA LEX_BITIR
+LT_KAPA_SUS:  YUKLE R0, TOK_KAPA_SUS
+              ATLA LEX_BITIR
+LT_AC_KOS:    YUKLE R0, TOK_AC_KOS
+              ATLA LEX_BITIR
+LT_KAPA_KOS:  YUKLE R0, TOK_KAPA_KOS
+              ATLA LEX_BITIR
+LT_VIRGUL:    YUKLE R0, TOK_VIRGUL
+              ATLA LEX_BITIR
+LT_ARTI:      YUKLE R0, TOK_ARTI
+              ATLA LEX_BITIR
+LT_EKSI:      YUKLE R0, TOK_EKSI
+              ATLA LEX_BITIR
+LT_CARPI:     YUKLE R0, TOK_CARPI
+              ATLA LEX_BITIR
+LT_BOLU:      YUKLE R0, TOK_BOLU
+              ATLA LEX_BITIR
+LT_MOD:       YUKLE R0, TOK_MOD
+              ATLA LEX_BITIR
+LT_VE_BIT:    YUKLE R0, TOK_VE_BIT
+              ATLA LEX_BITIR
+LT_VEYA_BIT:  YUKLE R0, TOK_VEYA_BIT
+              ATLA LEX_BITIR
+LT_XOR:       YUKLE R0, TOK_XOR
+              ATLA LEX_BITIR
+LT_DEGIL_BIT: YUKLE R0, TOK_DEGIL_BIT
+              ATLA LEX_BITIR
+
+LT_ESIT_KONT:
+    CAGIR KARAKTER_OKU
+    KARSILASTIR_S R0, '='
+    ATLA_DEGIL LT_TEK_ATAMA
+    CAGIR KARAKTER_AL
+    YUKLE R0, TOK_ESIT
+    ATLA LEX_BITIR
+LT_TEK_ATAMA:
+    YUKLE R0, TOK_ATAMA
+    ATLA LEX_BITIR
+
+LT_UNLEM_KONT:
+    CAGIR KARAKTER_OKU
+    KARSILASTIR_S R0, '='
+    ATLA_DEGIL LT_TEK_UNLEM
+    CAGIR KARAKTER_AL
+    YUKLE R0, TOK_ESIT_DEGIL
+    ATLA LEX_BITIR
+LT_TEK_UNLEM:
+    YUKLE R0, TOK_UNLEM
+    ATLA LEX_BITIR
+
+LT_KUCUK_KONT:
+    CAGIR KARAKTER_OKU
+    KARSILASTIR_S R0, '='
+    ATLA_ESIT LT_KE
+    KARSILASTIR_S R0, '<'
+    ATLA_ESIT LT_SK
+    YUKLE R0, TOK_KUCUK
+    ATLA LEX_BITIR
+LT_KE:
+    CAGIR KARAKTER_AL
+    YUKLE R0, TOK_KUCUK_ESIT
+    ATLA LEX_BITIR
+LT_SK:
+    CAGIR KARAKTER_AL
+    YUKLE R0, TOK_SOL_KAY
+    ATLA LEX_BITIR
+
+LT_BUYUK_KONT:
+    CAGIR KARAKTER_OKU
+    KARSILASTIR_S R0, '='
+    ATLA_ESIT LT_BE
+    KARSILASTIR_S R0, '>'
+    ATLA_ESIT LT_SGK
+    YUKLE R0, TOK_BUYUK
+    ATLA LEX_BITIR
+LT_BE:
+    CAGIR KARAKTER_AL
+    YUKLE R0, TOK_BUYUK_ESIT
+    ATLA LEX_BITIR
+LT_SGK:
+    CAGIR KARAKTER_AL
+    YUKLE R0, TOK_SAG_KAY
+    ATLA LEX_BITIR
+
+; ---- Tanimlayici ve Anahtar Kelime Okuma ----
+LEX_ID:
+    YUKLE R2, 0                ; uzunluk
+LEX_ID_DONGU:
+    CAGIR KARAKTER_OKU
+    KOPYALA R3, R0
+    CAGIR HARF_MI
+    KARSILASTIR_S R0, 1
+    ATLA_ESIT LEX_ID_AL
+    KOPYALA R0, R3
+    CAGIR RAKAM_MI
+    KARSILASTIR_S R0, 1
+    ATLA_DEGIL LEX_ID_SON
+LEX_ID_AL:
+    CAGIR KARAKTER_AL
+    KARSILASTIR_S R2, 30
+    ATLA_DEGIL LEX_ID_YAZ
+    ATLA LEX_ID_DONGU
+LEX_ID_YAZ:
+    YUKLE R1, T_TOK_METIN
+    TOPLA R1, R2
+    YAZ R0, R1
+    ARTIR R2, 1
+    ATLA LEX_ID_DONGU
+LEX_ID_SON:
+    YUKLE R1, T_TOK_METIN
+    TOPLA R1, R2
+    YUKLE R0, 0
+    YAZ R0, R1
+
+    ; Anahtar kelime tablosunu tara (KELIME_TABLO: KELIME str_adr, KELIME tok_kod ... son 0)
+    YUKLE R2, KELIME_TABLO
+LEX_KW_DONGU:
+    OKU16 R1, R2               ; R1 = str_adr
+    KARSILASTIR_S R1, 0
+    ATLA_ESIT LEX_ID_NORMAL
+    YUKLE R0, T_TOK_METIN
+    CAGIR STR_ESIT
+    KARSILASTIR_S R0, 1
+    ATLA_ESIT LEX_KW_BULDU
+    ARTIR R2, 4
+    ATLA LEX_KW_DONGU
+LEX_KW_BULDU:
+    ARTIR R2, 2
+    OKU16 R0, R2               ; tok_kod
+    ATLA LEX_BITIR
+LEX_ID_NORMAL:
+    YUKLE R0, TOK_ID
+    ATLA LEX_BITIR
+
+; ---- Sayi Sabiti Okuma (Ondalik + 0x Hex) ----
+LEX_SAYI:
+    YUKLE R2, 0                ; birikimli deger
+    CAGIR KARAKTER_AL          ; ilk rakam
+    KARSILASTIR_S R0, '0'
+    ATLA_DEGIL LEX_DEC_DEVAM
+    ; 0x veya 0X kontrolu
+    CAGIR KARAKTER_OKU
+    KARSILASTIR_S R0, 'x'
+    ATLA_ESIT LEX_HEX_BAS
+    KARSILASTIR_S R0, 'X'
+    ATLA_ESIT LEX_HEX_BAS
+    YUKLE R0, '0'              ; normal 0
+LEX_DEC_DEVAM:
+    AZALT R0, '0'
+    KOPYALA R2, R0
+LEX_DEC_DONGU:
+    CAGIR KARAKTER_OKU
+    KARSILASTIR_S R0, '_'
+    ATLA_ESIT LEX_DEC_ATLA
+    KOPYALA R3, R0
+    CAGIR RAKAM_MI
+    KARSILASTIR_S R0, 1
+    ATLA_DEGIL LEX_SAYI_BITTI
+    CAGIR KARAKTER_AL
+    AZALT R0, '0'
+    YUKLE R1, 10
+    CARP R2, R1
+    TOPLA R2, R0
+    ATLA LEX_DEC_DONGU
+LEX_DEC_ATLA:
+    CAGIR KARAKTER_AL
+    ATLA LEX_DEC_DONGU
+
+LEX_HEX_BAS:
+    CAGIR KARAKTER_AL          ; 'x' atla
+LEX_HEX_DONGU:
+    CAGIR KARAKTER_OKU
+    KARSILASTIR_S R0, '_'
+    ATLA_ESIT LEX_HEX_ATLA
+    ; 0..9
+    KARSILASTIR_S R0, '0'
+    ATLA_KUCUK LEX_SAYI_BITTI
+    KARSILASTIR_S R0, '9'
+    ATLA_BUYUK LEX_HEX_HARF
+    CAGIR KARAKTER_AL
+    AZALT R0, '0'
+    ATLA LEX_HEX_EKLE
+LEX_HEX_HARF:
+    ; a..f
+    KARSILASTIR_S R0, 'a'
+    ATLA_KUCUK LEX_HEX_BUYUK
+    KARSILASTIR_S R0, 'f'
+    ATLA_BUYUK LEX_SAYI_BITTI
+    CAGIR KARAKTER_AL
+    AZALT R0, 'a'
+    ARTIR R0, 10
+    ATLA LEX_HEX_EKLE
+LEX_HEX_BUYUK:
+    ; A..F
+    KARSILASTIR_S R0, 'A'
+    ATLA_KUCUK LEX_SAYI_BITTI
+    KARSILASTIR_S R0, 'F'
+    ATLA_BUYUK LEX_SAYI_BITTI
+    CAGIR KARAKTER_AL
+    AZALT R0, 'A'
+    ARTIR R0, 10
+LEX_HEX_EKLE:
+    SOLA_KAYDIR R2, 4
+    VEYA R2, R0
+    ATLA LEX_HEX_DONGU
+LEX_HEX_ATLA:
+    CAGIR KARAKTER_AL
+    ATLA LEX_HEX_DONGU
+
+LEX_SAYI_BITTI:
+    YUKLE R1, G_TOK_SAYI
+    YAZ16 R2, R1
+    YUKLE R0, TOK_SAYI
+    ATLA LEX_BITIR
+
+; ---- Karakter Sabiti '...' ----
+LEX_KARAKTER:
+    CAGIR KARAKTER_AL          ; acilis '
+    CAGIR KARAKTER_AL          ; icerik
+    KARSILASTIR_S R0, 0
+    ATLA_ESIT LEX_TIRNAK_HATA
+    KARSILASTIR_S R0, '\\'
+    ATLA_DEGIL LEX_KAR_NORMAL
+    CAGIR KACIS_COZ
+LEX_KAR_NORMAL:
+    KOPYALA R2, R0
+    CAGIR KARAKTER_AL          ; kapanis '
+    KARSILASTIR_S R0, '\''
+    ATLA_DEGIL LEX_TIRNAK_HATA
+    YUKLE R1, G_TOK_SAYI
+    YAZ16 R2, R1
+    YUKLE R0, TOK_SAYI
+    ATLA LEX_BITIR
+
+; ---- Metin Sabiti "..." ----
+LEX_METIN:
+    CAGIR KARAKTER_AL          ; acilis "
+    YUKLE R2, 0
+LEX_MET_DONGU:
+    CAGIR KARAKTER_AL
+    KARSILASTIR_S R0, 0
+    ATLA_ESIT LEX_TIRNAK_HATA
+    KARSILASTIR_S R0, '\n'
+    ATLA_ESIT LEX_TIRNAK_HATA
+    KARSILASTIR_S R0, '"'
+    ATLA_ESIT LEX_MET_SON
+    KARSILASTIR_S R0, '\\'
+    ATLA_DEGIL LEX_MET_YAZ
+    CAGIR KACIS_COZ
+LEX_MET_YAZ:
+    KARSILASTIR_S R2, 90
+    ATLA_ESIT LEX_MET_DONGU
+    YUKLE R1, T_TOK_METIN
+    TOPLA R1, R2
+    YAZ R0, R1
+    ARTIR R2, 1
+    ATLA LEX_MET_DONGU
+LEX_MET_SON:
+    YUKLE R1, T_TOK_METIN
+    TOPLA R1, R2
+    YUKLE R0, 0
+    YAZ R0, R1
+    YUKLE R0, TOK_METIN
+    ATLA LEX_BITIR
+
+LEX_TIRNAK_HATA:
+    YUKLE R0, ERR_TIRNAK
+    ATLA HATA_VER
+
+LEX_BITIR:
+    YUKLE R1, G_TOK
+    YAZ16 R0, R1
+    YIGINDAN_AL R3
+    YIGINDAN_AL R2
+    YIGINDAN_AL R1
+    DON
+
+; BEKLE: R0 = beklenen token -> eslesmezse ERR_SOZDIZIMI, eslesirse SONRAKI_TOK!
+BEKLE:
+    YUKLE R1, G_TOK
+    OKU16 R1, R1
+    KARSILASTIR R0, R1
+    ATLA_ESIT BEKLE_OK
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+BEKLE_OK:
+    CAGIR SONRAKI_TOK
+    DON
+
+; =============================================================================
+; 5. UST DUZEY TANIMLAMALAR (sabit, var, bayt, kelime, is)
+; =============================================================================
+
+; SABIT_IFADE_COZ: sayi, -sayi veya tanimli `sabit` -> R0 = 16-bit deger
+SABIT_IFADE_COZ:
+    YIGINA_AT R1
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_EKSI
+    ATLA_ESIT SIC_EKSI
+    KARSILASTIR_S R0, TOK_SAYI
+    ATLA_ESIT SIC_SAYI
+    KARSILASTIR_S R0, TOK_ID
+    ATLA_ESIT SIC_ID
+    YUKLE R0, ERR_SABIT_BEK
+    ATLA HATA_VER
+SIC_EKSI:
+    CAGIR SONRAKI_TOK
+    CAGIR SABIT_IFADE_COZ
+    NEGATIF R0
+    YIGINDAN_AL R1
+    DON
+SIC_SAYI:
+    YUKLE R1, G_TOK_SAYI
+    OKU16 R0, R1
+    YIGINA_AT R0
+    CAGIR SONRAKI_TOK
+    YIGINDAN_AL R0
+    YIGINDAN_AL R1
+    DON
+SIC_ID:
+    YUKLE R0, T_TOK_METIN
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_ESIT SIC_HATA
+    YUKLE R1, T_SEM_TUR
+    TOPLA R1, R0
+    OKU R1, R1
+    KARSILASTIR_S R1, SEM_SABIT
+    ATLA_DEGIL SIC_HATA
+    SOLA_KAYDIR R0, 1
+    YUKLE R1, T_SEM_DEG
+    TOPLA R1, R0
+    OKU16 R0, R1
+    YIGINA_AT R0
+    CAGIR SONRAKI_TOK
+    YIGINDAN_AL R0
+    YIGINDAN_AL R1
+    DON
+SIC_HATA:
+    YUKLE R0, ERR_SABIT_BEK
+    ATLA HATA_VER
+
+; UST_SABIT: sabit AD = DEGER
+UST_SABIT:
+    CAGIR SONRAKI_TOK          ; `sabit` atla
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_ID
+    ATLA_ESIT US_ID_OK
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+US_ID_OK:
+    ; Adini G_GEC_AD'a sakla
+    YUKLE R0, G_GEC_AD
+    YUKLE R1, T_TOK_METIN
+    CAGIR STR_KOPYALA
+    ; Daha once tanimli mi?
+    YUKLE R0, G_GEC_AD
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_ESIT US_YENI
+    YUKLE R0, ERR_TEKRAR
+    ATLA HATA_VER
+US_YENI:
+    CAGIR SONRAKI_TOK
+    YUKLE R0, TOK_ATAMA
+    CAGIR BEKLE
+    CAGIR SABIT_IFADE_COZ      ; R0 = deger
+    KOPYALA R2, R0
+    YUKLE R0, G_GEC_AD
+    YUKLE R1, SEM_SABIT
+    YUKLE R3, 0
+    CAGIR SEM_EKLE
+    DON
+
+; UST_VAR: var AD
+UST_VAR:
+    CAGIR SONRAKI_TOK
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_ID
+    ATLA_ESIT UV_ID_OK
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+UV_ID_OK:
+    YUKLE R0, T_TOK_METIN
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_ESIT UV_YENI
+    YUKLE R0, ERR_TEKRAR
+    ATLA HATA_VER
+UV_YENI:
+    YUKLE R1, G_VERI_POS
+    OKU16 R2, R1               ; R2 = veri adresi
+    KOPYALA R0, R2
+    ARTIR R0, 2
+    YAZ16 R0, R1               ; G_VERI_POS += 2
+    YUKLE R0, T_TOK_METIN
+    YUKLE R1, SEM_VAR
+    YUKLE R3, 0
+    CAGIR SEM_EKLE
+    CAGIR SONRAKI_TOK
+    DON
+
+; UST_BAYT: bayt AD[BOYUT]
+UST_BAYT:
+    YUKLE R0, SEM_BAYT
+    ATLA UST_DIZI_ORTAK
+
+; UST_KELIME: kelime AD[BOYUT]
+UST_KELIME:
+    YUKLE R0, SEM_KELIME
+    ATLA UST_DIZI_ORTAK
+
+UST_DIZI_ORTAK:
+    YIGINA_AT R0               ; tur (SEM_BAYT / SEM_KELIME)
+    CAGIR SONRAKI_TOK
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_ID
+    ATLA_ESIT UD_ID_OK
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+UD_ID_OK:
+    YUKLE R0, G_GEC_AD
+    YUKLE R1, T_TOK_METIN
+    CAGIR STR_KOPYALA
+    YUKLE R0, G_GEC_AD
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_ESIT UD_YENI
+    YUKLE R0, ERR_TEKRAR
+    ATLA HATA_VER
+UD_YENI:
+    CAGIR SONRAKI_TOK
+    YUKLE R0, TOK_AC_KOS
+    CAGIR BEKLE
+    CAGIR SABIT_IFADE_COZ      ; R0 = adet
+    YIGINA_AT R0
+    YUKLE R0, TOK_KAPA_KOS
+    CAGIR BEKLE
+    YIGINDAN_AL R0             ; R0 = adet
+    YIGINDAN_AL R1             ; R1 = tur
+    KARSILASTIR_S R1, SEM_KELIME
+    ATLA_DEGIL UD_BAYT_HESAP
+    SOLA_KAYDIR R0, 1          ; kelime -> adet * 2 bayt
+UD_BAYT_HESAP:
+    YUKLE R3, G_VERI_POS
+    OKU16 R2, R3               ; R2 = dizi taban adresi
+    TOPLA R0, R2               ; yeni veri_pos
+    YAZ16 R0, R3
+    YUKLE R0, G_GEC_AD
+    YUKLE R3, 0
+    CAGIR SEM_EKLE             ; R0=ad, R1=tur, R2=adres, R3=0
+    DON
+
+; UST_IS: is AD(p0, p1, ...) { [yerel l0, ...] ... }
+UST_IS:
+    CAGIR SONRAKI_TOK          ; `is` atla
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_ID
+    ATLA_ESIT UI_ID_OK
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+UI_ID_OK:
+    ; Fonksiyonu sembol tablosuna kaydet veya ileri tanimi tamamla
+    YUKLE R0, T_TOK_METIN
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_ESIT UI_YENI_FONK
+
+    ; Mevcut sembol: ileri tanimli fonksiyon olmali (tur==SEM_FONK, ek==0)
+    YUKLE R1, T_SEM_TUR
+    TOPLA R1, R0
+    OKU R1, R1
+    KARSILASTIR_S R1, SEM_FONK
+    ATLA_DEGIL UI_TEKRAR
+    YUKLE R1, T_SEM_EK
+    TOPLA R1, R0
+    OKU R2, R1
+    KARSILASTIR_S R2, 0
+    ATLA_DEGIL UI_TEKRAR
+    ; ek = 1, deg = G_KOD_POS
+    YUKLE R2, 1
+    YAZ R2, R1
+    SOLA_KAYDIR R0, 1
+    YUKLE R1, T_SEM_DEG
+    TOPLA R1, R0
+    YUKLE R2, G_KOD_POS
+    OKU16 R2, R2
+    YAZ16 R2, R1
+    ATLA UI_PARAM_BASLA
+
+UI_TEKRAR:
+    YUKLE R0, ERR_TEKRAR
+    ATLA HATA_VER
+
+UI_YENI_FONK:
+    YUKLE R0, T_TOK_METIN
+    YUKLE R1, SEM_FONK
+    YUKLE R2, G_KOD_POS
+    OKU16 R2, R2
+    YUKLE R3, 1
+    CAGIR SEM_EKLE
+
+UI_PARAM_BASLA:
+    ; Yerel tablosunu sifirla
+    YUKLE R0, 0
+    YUKLE R1, G_YER_SAY
+    YAZ16 R0, R1
+    YUKLE R1, G_YER_HPOS
+    YAZ16 R0, R1
+
+    CAGIR SONRAKI_TOK
+    YUKLE R0, TOK_AC_PAR
+    CAGIR BEKLE
+
+    ; Parametreleri oku (G_PARAM_SAY)
+    YUKLE R0, 0
+    YUKLE R1, G_PARAM_SAY
+    YAZ16 R0, R1
+
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_KAPA_PAR
+    ATLA_ESIT UI_PARAM_BITTI
+
+UI_PARAM_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_ID
+    ATLA_ESIT UI_PARAM_ID
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+UI_PARAM_ID:
+    YUKLE R0, T_TOK_METIN
+    YUKLE R1, 0                ; ofset sonra doldurulacak
+    CAGIR YEREL_EKLE
+    YUKLE R1, G_PARAM_SAY
+    OKU16 R0, R1
+    ARTIR R0, 1
+    YAZ16 R0, R1
+    CAGIR SONRAKI_TOK
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_VIRGUL
+    ATLA_DEGIL UI_PARAM_BITTI
+    CAGIR SONRAKI_TOK
+    ATLA UI_PARAM_DONGU
+
+UI_PARAM_BITTI:
+    YUKLE R0, TOK_KAPA_PAR
+    CAGIR BEKLE
+
+    ; Parametre ofsetlerini hesapla: yer_ofset[i] = 4 + 2*(P - 1 - i)
+    YUKLE R1, G_PARAM_SAY
+    OKU16 R2, R1               ; R2 = P
+    YUKLE R0, 0                ; R0 = i
+UI_POFSET_DONGU:
+    KARSILASTIR R0, R2
+    ATLA_ESIT UI_POFSET_OK
+    KOPYALA R1, R2
+    AZALT R1, 1
+    CIKAR R1, R0               ; P - 1 - i
+    SOLA_KAYDIR R1, 1          ; 2*(P - 1 - i)
+    ARTIR R1, 4                ; 4 + 2*(P - 1 - i)
+    KOPYALA R3, R0
+    SOLA_KAYDIR R3, 1
+    YUKLE R0, T_YER_OFSET
+    TOPLA R0, R3
+    YAZ16 R1, R0
+    SAGA_KAYDIR R3, 1
+    KOPYALA R0, R3
+    ARTIR R0, 1
+    ATLA UI_POFSET_DONGU
+
+UI_POFSET_OK:
+    YUKLE R0, TOK_AC_SUS
+    CAGIR BEKLE
+
+    ; Baslangictaki `yerel a, b` tanimlarini oku (G_YEREL_SAY)
+    YUKLE R0, 0
+    YUKLE R1, G_YEREL_SAY
+    YAZ16 R0, R1
+
+UI_YEREL_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_YEREL
+    ATLA_DEGIL UI_PROLOG
+    CAGIR SONRAKI_TOK
+UI_YEREL_IC:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_ID
+    ATLA_ESIT UI_YEREL_ID
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+UI_YEREL_ID:
+    YUKLE R2, G_YEREL_SAY
+    OKU16 R1, R2               ; L
+    ARTIR R1, 1                ; L + 1
+    YAZ16 R1, R2               ; G_YEREL_SAY = L + 1
+    SOLA_KAYDIR R1, 1          ; 2*(L + 1)
+    NEGATIF R1                 ; -2*(L + 1)
+    YUKLE R0, T_TOK_METIN
+    CAGIR YEREL_EKLE
+    CAGIR SONRAKI_TOK
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_VIRGUL
+    ATLA_DEGIL UI_YEREL_DONGU
+    CAGIR SONRAKI_TOK
+    ATLA UI_YEREL_IC
+
+UI_PROLOG:
+    ; Cerceve gerekli mi? (P > 0 veya L > 0)
+    YUKLE R1, G_PARAM_SAY
+    OKU16 R0, R1
+    YUKLE R1, G_YEREL_SAY
+    OKU16 R2, R1
+    VEYA R0, R2
+    KARSILASTIR_S R0, 0
+    ATLA_ESIT UI_CERCEVESIZ
+
+    YUKLE R0, 1
+    YUKLE R1, G_CERCEVE
+    YAZ16 R0, R1
+    ; YIGINA_AT R3
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 3
+    CAGIR YAY_OP1
+    ; SP_OKU R3
+    YUKLE R0, OP_SP_OKU
+    YUKLE R1, 3
+    CAGIR YAY_OP1
+    ; L > 0 ise yiginda yer ac: KOPYALA R1, R3; AZALT R1, L*2; SP_YAZ R1
+    YUKLE R1, G_YEREL_SAY
+    OKU16 R2, R1
+    KARSILASTIR_S R2, 0
+    ATLA_ESIT UI_GOVDE
+    YUKLE R0, OP_KOPYALA
+    YUKLE R1, 1
+    YUKLE R2, 3
+    CAGIR YAY_OP2
+    YUKLE R1, G_YEREL_SAY
+    OKU16 R2, R1
+    SOLA_KAYDIR R2, 1
+    YUKLE R0, OP_AZALT
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S8
+    YUKLE R0, OP_SP_YAZ
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+    ATLA UI_GOVDE
+
+UI_CERCEVESIZ:
+    YUKLE R0, 0
+    YUKLE R1, G_CERCEVE
+    YAZ16 R0, R1
+
+UI_GOVDE:
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    YUKLE R1, G_SON_ETIKET
+    YAZ16 R0, R1
+    ; Deyimleri `}` gorene kadar derle
+UI_GOVDE_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_KAPA_SUS
+    ATLA_ESIT UI_SON
+    KARSILASTIR_S R0, TOK_EOF
+    ATLA_ESIT UI_SON
+    CAGIR DEYIM_DERLE
+    ATLA UI_GOVDE_DONGU
+
+UI_SON:
+    YUKLE R0, TOK_KAPA_SUS
+    CAGIR BEKLE
+    ; Son bayt zaten erisilemeyen DON ise fazladan donus kodu yayma!
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    YUKLE R1, G_SON_ETIKET
+    OKU16 R2, R1
+    KARSILASTIR R2, R0         ; son_etiket < kod_pos?
+    ATLA_KUCUK UI_SON_DON_KONT
+    ATLA UI_SON_YAY
+UI_SON_DON_KONT:
+    AZALT R0, 1
+    YUKLE R1, CIKTI_BAS
+    TOPLA R1, R0
+    OKU R0, R1
+    KARSILASTIR_S R0, OP_DON
+    ATLA_ESIT UI_TEMIZ
+UI_SON_YAY:
+    ; Varsayilan donus: YUKLE R0, 0 + YAY_DON
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    CAGIR YAY_DON
+UI_TEMIZ:
+    ; Yerel tablosunu temizle
+    YUKLE R0, 0
+    YUKLE R1, G_YER_SAY
+    YAZ16 R0, R1
+    YUKLE R1, G_CERCEVE
+    YAZ16 R0, R1
+    DON
+
+; =============================================================================
+; 6. BLOK VE DEYIM DERLEYICISI
+; =============================================================================
+
+; BLOK_DERLE: `{ deyim* }`
+BLOK_DERLE:
+    YUKLE R0, TOK_AC_SUS
+    CAGIR BEKLE
+BL_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_KAPA_SUS
+    ATLA_ESIT BL_SON
+    KARSILASTIR_S R0, TOK_EOF
+    ATLA_ESIT BL_SON
+    CAGIR DEYIM_DERLE
+    ATLA BL_DONGU
+BL_SON:
+    YUKLE R0, TOK_KAPA_SUS
+    CAGIR BEKLE
+    DON
+
+; DEYIM_DERLE: eger / iken / don / kir / devam / ID (atama veya cagri)
+DEYIM_DERLE:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_EGER
+    ATLA_ESIT EGER_DERLE
+    KARSILASTIR_S R0, TOK_IKEN
+    ATLA_ESIT IKEN_DERLE
+    KARSILASTIR_S R0, TOK_DON
+    ATLA_ESIT DON_DERLE
+    KARSILASTIR_S R0, TOK_KIR
+    ATLA_ESIT KIR_DERLE
+    KARSILASTIR_S R0, TOK_DEVAM
+    ATLA_ESIT DEVAM_DERLE
+    KARSILASTIR_S R0, TOK_ID
+    ATLA_ESIT ID_DEYIM_DERLE
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+
+; EGER_DERLE: eger kosul { ... } [degilse { ... } | degilse eger ...]
+EGER_DERLE:
+    CAGIR SONRAKI_TOK          ; `eger` atla
+    CAGIR IFADE                ; kosul -> R0
+    CAGIR YAY_YANLIS_ATLA      ; R0 = yanlis_yer
+    YIGINA_AT R0               ; [SP] = yanlis_yer
+
+    CAGIR BLOK_DERLE
+
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_DEGILSE
+    ATLA_ESIT EG_DEGILSE
+
+    ; degilse yok -> yanlis_yer'i simdiki G_KOD_POS ile yama
+    YIGINDAN_AL R0             ; yanlis_yer
+    YUKLE R2, G_KOD_POS
+    OKU16 R1, R2
+    CAGIR YAMA16
+    DON
+
+EG_DEGILSE:
+    CAGIR SONRAKI_TOK          ; `degilse` atla
+    ; ATLA 0x0000 (dogru kolundan sonra atlamak icin)
+    YUKLE R0, OP_ATLA
+    YUKLE R1, 0
+    CAGIR YAY_ADR
+    YUKLE R2, G_KOD_POS
+    OKU16 R1, R2
+    ; yanlis_yer'i simdiki G_KOD_POS'a yama
+    YIGINDAN_AL R0             ; yanlis_yer
+    YIGINA_AT R1               ; gecici olarak kod_pos sakla
+    CAGIR YAMA16
+    ; son_yer = (onceki kod_pos) - 2
+    YIGINDAN_AL R0
+    AZALT R0, 2
+    YIGINA_AT R0               ; [SP] = son_yer
+
+    ; `degilse eger` zinciri mi?
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_EGER
+    ATLA_ESIT EG_ZINCIR
+    CAGIR BLOK_DERLE
+    ATLA EG_SON_YAMA
+EG_ZINCIR:
+    CAGIR EGER_DERLE
+EG_SON_YAMA:
+    YIGINDAN_AL R0             ; son_yer
+    YUKLE R2, G_KOD_POS
+    OKU16 R1, R2
+    CAGIR YAMA16
+    DON
+
+; IKEN_DERLE: iken kosul { ... }
+IKEN_DERLE:
+    CAGIR SONRAKI_TOK          ; `iken` atla
+    ; Dongu derinligini artir ve baslangic adresini kaydet
+    YUKLE R1, G_DONGU_DER
+    OKU16 R2, R1
+    KARSILASTIR_S R2, DONGU_MAKS
+    ATLA_KUCUK IK_YER_VAR
+    YUKLE R0, ERR_YAMA_DOLU
+    ATLA HATA_VER
+IK_YER_VAR:
+    YUKLE R3, G_KOD_POS
+    OKU16 R0, R3               ; R0 = dongu_bas
+    YUKLE R1, G_SON_ETIKET
+    YAZ16 R0, R1
+    YIGINA_AT R0               ; [SP+2] = dongu_bas
+    KOPYALA R3, R2
+    SOLA_KAYDIR R3, 1
+    YUKLE R1, T_DONGU_BAS
+    TOPLA R1, R3
+    YAZ16 R0, R1
+    ARTIR R2, 1
+    YUKLE R1, G_DONGU_DER
+    YAZ16 R2, R1
+
+    ; Kosulu derle
+    CAGIR IFADE
+    CAGIR YAY_YANLIS_ATLA      ; R0 = cikis_yer
+    YIGINA_AT R0               ; [SP] = cikis_yer
+
+    CAGIR BLOK_DERLE
+
+    ; Dongu basina don: ATLA dongu_bas
+    YIGINDAN_AL R2             ; R2 = cikis_yer
+    YIGINDAN_AL R1             ; R1 = dongu_bas
+    YIGINA_AT R2               ; cikis_yer geri koy
+    YUKLE R0, OP_ATLA
+    CAGIR YAY_ADR
+
+    ; cikis_yer'i dongu sonuna yama
+    YIGINDAN_AL R0             ; cikis_yer
+    YUKLE R2, G_KOD_POS
+    OKU16 R1, R2               ; R1 = dongu_son
+    YIGINA_AT R1               ; dongu_son sakla
+    CAGIR YAMA16
+    YIGINDAN_AL R3             ; R3 = dongu_son
+
+    ; Bu dongudeki tum `kir` yamalarini doldur
+    YUKLE R1, G_DONGU_DER
+    OKU16 R2, R1               ; R2 = mevcut derinlik
+IK_KIR_DONGU:
+    YUKLE R1, G_KIR_SAY
+    OKU16 R0, R1
+    KARSILASTIR_S R0, 0
+    ATLA_ESIT IK_KIR_BITTI
+    AZALT R0, 1                ; ust indeks
+    YUKLE R1, T_KIR_DER
+    TOPLA R1, R0
+    OKU R1, R1
+    KARSILASTIR R1, R2
+    ATLA_DEGIL IK_KIR_BITTI
+    ; Pop ve yama!
+    YUKLE R1, G_KIR_SAY
+    YAZ16 R0, R1               ; G_KIR_SAY -= 1
+    SOLA_KAYDIR R0, 1
+    YUKLE R1, T_KIR_YER
+    TOPLA R1, R0
+    OKU16 R0, R1               ; R0 = kir yama yeri
+    KOPYALA R1, R3             ; R1 = dongu_son
+    CAGIR YAMA16
+    ATLA IK_KIR_DONGU
+
+IK_KIR_BITTI:
+    AZALT R2, 1
+    YUKLE R1, G_DONGU_DER
+    YAZ16 R2, R1
+    DON
+
+; DON_DERLE: don [ifade]
+DON_DERLE:
+    CAGIR SONRAKI_TOK
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_KAPA_SUS
+    ATLA_ESIT DON_SIFIR
+    CAGIR IFADE
+    CAGIR YAY_DON
+    DON
+DON_SIFIR:
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    CAGIR YAY_DON
+    DON
+
+; KIR_DERLE: kir
+KIR_DERLE:
+    CAGIR SONRAKI_TOK
+    YUKLE R1, G_DONGU_DER
+    OKU16 R2, R1
+    KARSILASTIR_S R2, 0
+    ATLA_DEGIL KIR_ICERIDE
+    YUKLE R0, ERR_DONGU_DISI
+    ATLA HATA_VER
+KIR_ICERIDE:
+    YUKLE R1, G_KIR_SAY
+    OKU16 R3, R1
+    KARSILASTIR_S R3, KIR_MAKS
+    ATLA_KUCUK KIR_YER_VAR
+    YUKLE R0, ERR_YAMA_DOLU
+    ATLA HATA_VER
+KIR_YER_VAR:
+    YUKLE R0, OP_ATLA
+    YUKLE R1, 0
+    CAGIR YAY_ADR
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    AZALT R0, 2                ; yama yeri
+    ; T_KIR_YER[kir_say] = R0, T_KIR_DER[kir_say] = R2
+    KOPYALA R1, R3
+    SOLA_KAYDIR R1, 1
+    YUKLE R2, T_KIR_YER
+    TOPLA R2, R1
+    YAZ16 R0, R2
+    YUKLE R1, G_DONGU_DER
+    OKU16 R2, R1
+    YUKLE R1, T_KIR_DER
+    TOPLA R1, R3
+    YAZ R2, R1
+    ARTIR R3, 1
+    YUKLE R1, G_KIR_SAY
+    YAZ16 R3, R1
+    DON
+
+; DEVAM_DERLE: devam
+DEVAM_DERLE:
+    CAGIR SONRAKI_TOK
+    YUKLE R1, G_DONGU_DER
+    OKU16 R2, R1
+    KARSILASTIR_S R2, 0
+    ATLA_DEGIL DEV_ICERIDE
+    YUKLE R0, ERR_DONGU_DISI
+    ATLA HATA_VER
+DEV_ICERIDE:
+    AZALT R2, 1
+    SOLA_KAYDIR R2, 1
+    YUKLE R1, T_DONGU_BAS
+    TOPLA R1, R2
+    OKU16 R1, R1               ; dongu_bas
+    YUKLE R0, OP_ATLA
+    CAGIR YAY_ADR
+    DON
+
+; ID_DEYIM_DERLE: x = expr | dizi[idx] = expr | fonk(...)
+ID_DEYIM_DERLE:
+    ; Tanimlayici adini G_DEYIM_AD'a kopyala (sonraki token T_TOK_METIN'i ezecek!)
+    ; Not: nested cagrilarda yigin kullanacagimiz icin once bakip sonra ilerlet!
+    YUKLE R0, G_DEYIM_AD
+    YUKLE R1, T_TOK_METIN
+    CAGIR STR_KOPYALA
+    CAGIR SONRAKI_TOK
+
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_AC_PAR
+    ATLA_ESIT IDD_CAGRI
+    KARSILASTIR_S R0, TOK_AC_KOS
+    ATLA_ESIT IDD_DIZI_ATAMA
+    KARSILASTIR_S R0, TOK_ATAMA
+    ATLA_ESIT IDD_VAR_ATAMA
+
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+
+IDD_CAGRI:
+    YUKLE R0, G_DEYIM_AD
+    CAGIR CAGRI_DERLE
+    DON
+
+IDD_VAR_ATAMA:
+    ; Oncelikle yerel degisken mi?
+    YUKLE R0, G_DEYIM_AD
+    CAGIR YEREL_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_ESIT IDD_GLOBAL_ATAMA
+
+    ; Yerel ofseti yigina sakla (IFADE calisinca G_DEYIM_AD ezilebilir!)
+    SOLA_KAYDIR R0, 1
+    YUKLE R1, T_YER_OFSET
+    TOPLA R1, R0
+    OKU16 R0, R1
+    YIGINA_AT R0               ; [SP] = yerel ofset
+    CAGIR SONRAKI_TOK          ; '=' atla
+    CAGIR IFADE                ; sag taraf -> R0
+    YIGINDAN_AL R0             ; ofset
+    CAGIR YAY_YEREL_ADR        ; R1 = FP + ofset
+    ; YAZ16 R0, R1
+    YUKLE R0, OP_YAZ16
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+
+IDD_GLOBAL_ATAMA:
+    YUKLE R0, G_DEYIM_AD
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_DEGIL IDD_GL_VAR_KONT
+    YUKLE R0, ERR_TANIMSIZ
+    ATLA HATA_VER
+IDD_GL_VAR_KONT:
+    YUKLE R1, T_SEM_TUR
+    TOPLA R1, R0
+    OKU R1, R1
+    KARSILASTIR_S R1, SEM_VAR
+    ATLA_ESIT IDD_GL_OK
+    YUKLE R0, ERR_ATAMA
+    ATLA HATA_VER
+IDD_GL_OK:
+    SOLA_KAYDIR R0, 1
+    YUKLE R1, T_SEM_DEG
+    TOPLA R1, R0
+    OKU16 R0, R1
+    YIGINA_AT R0               ; [SP] = global var adresi
+    CAGIR SONRAKI_TOK          ; '=' atla
+    CAGIR IFADE                ; R0 = deger
+    ; YUKLE R1, adr
+    YIGINDAN_AL R2             ; adr
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S16
+    ; YAZ16 R0, R1
+    YUKLE R0, OP_YAZ16
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+
+IDD_DIZI_ATAMA:
+    ; Dizi sembolunu bul (SEM_BAYT veya SEM_KELIME)
+    YUKLE R0, G_DEYIM_AD
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_DEGIL IDD_DZ_TUR
+    YUKLE R0, ERR_TANIMSIZ
+    ATLA HATA_VER
+IDD_DZ_TUR:
+    YUKLE R1, T_SEM_TUR
+    TOPLA R1, R0
+    OKU R1, R1
+    KARSILASTIR_S R1, SEM_BAYT
+    ATLA_ESIT IDD_DZ_OK
+    KARSILASTIR_S R1, SEM_KELIME
+    ATLA_ESIT IDD_DZ_OK
+    YUKLE R0, ERR_ATAMA
+    ATLA HATA_VER
+IDD_DZ_OK:
+    YIGINA_AT R1               ; [SP+2] = tur
+    SOLA_KAYDIR R0, 1
+    YUKLE R2, T_SEM_DEG
+    TOPLA R2, R0
+    OKU16 R2, R2
+    YIGINA_AT R2               ; [SP] = taban adres
+
+    CAGIR SONRAKI_TOK          ; '[' atla
+    CAGIR IFADE                ; indeks -> R0
+    YUKLE R0, TOK_KAPA_KOS
+    CAGIR BEKLE
+    YUKLE R0, TOK_ATAMA
+    CAGIR BEKLE
+
+    ; Adres hesapla: kelime ise indeks << 1; R0 += taban; YIGINA_AT R0
+    YIGINDAN_AL R2             ; taban adres
+    YIGINDAN_AL R1             ; tur
+    YIGINA_AT R1               ; turu tekrar sakla (sonra YAZ / YAZ16 sececegiz)
+    KARSILASTIR_S R1, SEM_KELIME
+    ATLA_DEGIL IDD_DZ_TOPLA
+    YIGINA_AT R2
+    YUKLE R0, OP_SOLA_KAYDIR
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S8
+    YIGINDAN_AL R2
+IDD_DZ_TOPLA:
+    ; YUKLE R1, taban
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S16
+    ; TOPLA R0, R1
+    YUKLE R0, OP_TOPLA
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    ; YIGINA_AT R0 (hedef adresi sakla)
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+
+    ; Sag taraf ifadesini hesapla -> R0
+    CAGIR IFADE
+    ; YIGINDAN_AL R1 (hedef adres)
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+    ; YAZ R0, R1 veya YAZ16 R0, R1
+    YIGINDAN_AL R3             ; tur
+    KARSILASTIR_S R3, SEM_KELIME
+    ATLA_ESIT IDD_DZ_YAZ16
+    YUKLE R0, OP_YAZ
+    ATLA IDD_DZ_YAZ_SON
+IDD_DZ_YAZ16:
+    YUKLE R0, OP_YAZ16
+IDD_DZ_YAZ_SON:
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+
+; =============================================================================
+; 7. IFADE AYRISTIRICI (TAM ONCELIK HIRARSISI + YIGIN MAKINESI)
+;    Kural: Her ifade fonksiyonu 16-bit sonucunu R0'da birakir!
+; =============================================================================
+
+; IFADE -> VEYA_IFADE (`veya` kisa devre mantiksal VEYA)
+IFADE:
+    CAGIR VE_IFADE
+IF_VEYA_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_VEYA
+    ATLA_DEGIL IF_VEYA_SON
+    CAGIR SONRAKI_TOK
+    ; ATLA_SD R0, dogru_yer
+    YUKLE R0, OP_ATLA_SD
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    AZALT R0, 2
+    YIGINA_AT R0               ; [SP] = dogru_yama_yer
+
+    CAGIR VE_IFADE
+    ; ATLA_S R0, son_yer
+    YUKLE R0, OP_ATLA_S
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    AZALT R0, 2
+    YIGINA_AT R0               ; [SP] = son_yama_yer
+
+    ; dogru_yama_yer -> burasi: YUKLE R0, 1
+    YIGINDAN_AL R2             ; son_yama_yer
+    YIGINDAN_AL R0             ; dogru_yama_yer
+    YIGINA_AT R2               ; son_yama_yer geri koy
+    YUKLE R2, G_KOD_POS
+    OKU16 R1, R2
+    CAGIR YAMA16
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    ; son_yama_yer -> burasi
+    YIGINDAN_AL R0
+    YUKLE R2, G_KOD_POS
+    OKU16 R1, R2
+    CAGIR YAMA16
+    ATLA IF_VEYA_DONGU
+IF_VEYA_SON:
+    DON
+
+; VE_IFADE (`ve` kisa devre mantiksal VE)
+VE_IFADE:
+    CAGIR KARS_IFADE
+VE_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_VE
+    ATLA_DEGIL VE_SON
+    CAGIR SONRAKI_TOK
+    ; ATLA_S R0, son_yer (R0 zaten 0 ise kisa devre!)
+    YUKLE R0, OP_ATLA_S
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    AZALT R0, 2
+    YIGINA_AT R0               ; [SP] = son_yama_yer
+
+    CAGIR KARS_IFADE
+    ; Normalizasyon (0 -> 0, !=0 -> 1): KARSILASTIR_S R0,0; YUKLE R0,0; ?DEGIL YUKLE R0,1
+    YUKLE R0, OP_KARSILASTIR_S
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S8
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_DEGIL_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+
+    YIGINDAN_AL R0
+    YUKLE R2, G_KOD_POS
+    OKU16 R1, R2
+    CAGIR YAMA16
+    ATLA VE_DONGU
+VE_SON:
+    DON
+
+; KARS_IFADE (==, !=, <, >, <=, >=) -> 2-bit Kosul Oneki + Sabit Peephole!
+KARS_IFADE:
+    CAGIR BIT_IFADE
+KARS_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_ESIT
+    ATLA_KUCUK KARS_SON
+    KARSILASTIR_S R0, TOK_BUYUK_ESIT
+    ATLA_BUYUK KARS_SON
+
+    YIGINA_AT R0               ; [SP+2] = op token
+    CAGIR SONRAKI_TOK
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    YIGINA_AT R0               ; [SP] = rhs_bas
+
+    CAGIR BIT_IFADE            ; sag taraf -> R0
+
+    YIGINDAN_AL R0             ; rhs_bas
+    YIGINDAN_AL R3             ; R3 = op token
+    CAGIR SABIT_RHS_MI         ; R0=1 (R1=imm) veya R0=0
+    KARSILASTIR_S R0, 1
+    ATLA_DEGIL KARS_DINAMIK
+
+    ; Sabit RHS! imm < 256 ve op in {==, !=, <, >=} ise KARSILASTIR_S kullan!
+    YUKLE R2, 256
+    KARSILASTIR R1, R2
+    ATLA_KUCUK KARS_IMM8_KONT
+    ATLA KARS_IMM16
+
+KARS_IMM8_KONT:
+    KARSILASTIR_S R3, TOK_BUYUK
+    ATLA_ESIT KARS_IMM16
+    KARSILASTIR_S R3, TOK_KUCUK_ESIT
+    ATLA_ESIT KARS_IMM16
+
+    ; KARSILASTIR_S R0, R1
+    KOPYALA R2, R1
+    YUKLE R0, OP_KARSILASTIR_S
+    YUKLE R1, 0
+    CAGIR YAY_OP1_S8
+    KARSILASTIR_S R3, TOK_ESIT
+    ATLA_ESIT KS_ESIT
+    KARSILASTIR_S R3, TOK_ESIT_DEGIL
+    ATLA_ESIT KS_DEGIL
+    KARSILASTIR_S R3, TOK_KUCUK
+    ATLA_ESIT KS_KUCUK
+    ; TOK_BUYUK_ESIT
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_KUCUK_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+KS_ESIT:
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_ESIT_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+KS_DEGIL:
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_DEGIL_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+KS_KUCUK:
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_KUCUK_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+
+KARS_IMM16:
+    ; YUKLE R1, imm16
+    KOPYALA R2, R1
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S16
+    ATLA KARS_YAY
+
+KARS_DINAMIK:
+    ; KOPYALA R1, R0; YIGINDAN_AL R0
+    YUKLE R0, OP_KOPYALA
+    YUKLE R1, 1
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+
+KARS_YAY:
+    KARSILASTIR_S R3, TOK_ESIT
+    ATLA_ESIT KO_ESIT
+    KARSILASTIR_S R3, TOK_ESIT_DEGIL
+    ATLA_ESIT KO_DEGIL
+    KARSILASTIR_S R3, TOK_KUCUK
+    ATLA_ESIT KO_KUCUK
+    KARSILASTIR_S R3, TOK_BUYUK
+    ATLA_ESIT KO_BUYUK
+    KARSILASTIR_S R3, TOK_KUCUK_ESIT
+    ATLA_ESIT KO_KUCUK_ESIT
+    ; TOK_BUYUK_ESIT: KARSILASTIR R0, R1; YUKLE R0, 1; ?KUCUK YUKLE R0, 0
+    YUKLE R0, OP_KARSILASTIR
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_KUCUK_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+
+KO_ESIT:
+    YUKLE R0, OP_KARSILASTIR
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_ESIT_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+
+KO_DEGIL:
+    YUKLE R0, OP_KARSILASTIR
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_DEGIL_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+
+KO_KUCUK:
+    YUKLE R0, OP_KARSILASTIR
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_KUCUK_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+
+KO_BUYUK:
+    ; KARSILASTIR R1, R0 -> C = (R1 < R0) = (R0 > R1)!
+    YUKLE R0, OP_KARSILASTIR
+    YUKLE R1, 1
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_KUCUK_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+
+KO_KUCUK_ESIT:
+    ; KARSILASTIR R1, R0; YUKLE R0, 1; ?KUCUK YUKLE R0, 0
+    YUKLE R0, OP_KARSILASTIR
+    YUKLE R1, 1
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_KUCUK_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    ATLA KARS_DONGU
+
+KARS_SON:
+    DON
+
+; BIT_IFADE (&, |, ^)
+BIT_IFADE:
+    CAGIR TOPLAM_IFADE
+BIT_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_VE_BIT
+    ATLA_ESIT BIT_ISLE
+    KARSILASTIR_S R0, TOK_VEYA_BIT
+    ATLA_ESIT BIT_ISLE
+    KARSILASTIR_S R0, TOK_XOR
+    ATLA_ESIT BIT_ISLE
+    DON
+BIT_ISLE:
+    YIGINA_AT R0
+    CAGIR SONRAKI_TOK
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    YIGINA_AT R0
+    CAGIR TOPLAM_IFADE
+    YIGINDAN_AL R0
+    YIGINDAN_AL R3
+    CAGIR SABIT_RHS_MI
+    KARSILASTIR_S R0, 1
+    ATLA_ESIT BIT_IMM
+    YUKLE R0, OP_KOPYALA
+    YUKLE R1, 1
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    ATLA BIT_OP_SEC
+BIT_IMM:
+    KOPYALA R2, R1
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S16
+BIT_OP_SEC:
+    KARSILASTIR_S R3, TOK_VE_BIT
+    ATLA_ESIT BO_VE
+    KARSILASTIR_S R3, TOK_VEYA_BIT
+    ATLA_ESIT BO_VEYA
+    YUKLE R0, OP_OZEL_VEYA
+    ATLA BO_YAY
+BO_VE:
+    YUKLE R0, OP_VE
+    ATLA BO_YAY
+BO_VEYA:
+    YUKLE R0, OP_VEYA
+BO_YAY:
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    ATLA BIT_DONGU
+
+; TOPLAM_IFADE (+, -)
+TOPLAM_IFADE:
+    CAGIR CARPIM_IFADE
+TOP_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_ARTI
+    ATLA_ESIT TOP_ISLE
+    KARSILASTIR_S R0, TOK_EKSI
+    ATLA_ESIT TOP_ISLE
+    DON
+TOP_ISLE:
+    YIGINA_AT R0
+    CAGIR SONRAKI_TOK
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    YIGINA_AT R0
+    CAGIR CARPIM_IFADE
+    YIGINDAN_AL R0
+    YIGINDAN_AL R3
+    CAGIR SABIT_RHS_MI
+    KARSILASTIR_S R0, 1
+    ATLA_DEGIL TOP_DINAMIK
+    YUKLE R2, 256
+    KARSILASTIR R1, R2
+    ATLA_KUCUK TOP_IMM8
+    KOPYALA R2, R1
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S16
+    ATLA TOP_OP_SEC
+TOP_IMM8:
+    KOPYALA R2, R1
+    KARSILASTIR_S R3, TOK_ARTI
+    ATLA_ESIT TOP_ARTIR
+    YUKLE R0, OP_AZALT
+    ATLA TOP_IMM8_YAY
+TOP_ARTIR:
+    YUKLE R0, OP_ARTIR
+TOP_IMM8_YAY:
+    YUKLE R1, 0
+    CAGIR YAY_OP1_S8
+    ATLA TOP_DONGU
+TOP_DINAMIK:
+    YUKLE R0, OP_KOPYALA
+    YUKLE R1, 1
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+TOP_OP_SEC:
+    KARSILASTIR_S R3, TOK_ARTI
+    ATLA_ESIT TO_ARTI
+    YUKLE R0, OP_CIKAR
+    ATLA TO_YAY
+TO_ARTI:
+    YUKLE R0, OP_TOPLA
+TO_YAY:
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    ATLA TOP_DONGU
+
+; CARPIM_IFADE (*, /, %, <<, >>)
+CARPIM_IFADE:
+    CAGIR TEKLI_IFADE
+CRP_DONGU:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_CARPI
+    ATLA_ESIT CRP_ISLE
+    KARSILASTIR_S R0, TOK_BOLU
+    ATLA_ESIT CRP_ISLE
+    KARSILASTIR_S R0, TOK_MOD
+    ATLA_ESIT CRP_ISLE
+    KARSILASTIR_S R0, TOK_SOL_KAY
+    ATLA_ESIT CRP_ISLE
+    KARSILASTIR_S R0, TOK_SAG_KAY
+    ATLA_ESIT CRP_ISLE
+    DON
+CRP_ISLE:
+    YIGINA_AT R0
+    CAGIR SONRAKI_TOK
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    YIGINA_AT R0
+    CAGIR TEKLI_IFADE
+    YIGINDAN_AL R0
+    YIGINDAN_AL R3
+    CAGIR SABIT_RHS_MI
+    KARSILASTIR_S R0, 1
+    ATLA_DEGIL CRP_DINAMIK
+    ; << veya >> ve imm < 16 ise tek 3-baytlik donanim kaydirma!
+    KARSILASTIR_S R3, TOK_SOL_KAY
+    ATLA_ESIT CRP_KAY_KONT
+    KARSILASTIR_S R3, TOK_SAG_KAY
+    ATLA_ESIT CRP_KAY_KONT
+    ATLA CRP_IMM16
+CRP_KAY_KONT:
+    YUKLE R2, 16
+    KARSILASTIR R1, R2
+    ATLA_KUCUK CRP_KAY_IMM
+CRP_IMM16:
+    KOPYALA R2, R1
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S16
+    ATLA CRP_OP_SEC
+CRP_KAY_IMM:
+    KOPYALA R2, R1
+    KARSILASTIR_S R3, TOK_SOL_KAY
+    ATLA_ESIT CRP_SKAY_I
+    YUKLE R0, OP_SAGA_KAYDIR
+    ATLA CRP_KAY_IYAY
+CRP_SKAY_I:
+    YUKLE R0, OP_SOLA_KAYDIR
+CRP_KAY_IYAY:
+    YUKLE R1, 0
+    CAGIR YAY_OP1_S8
+    ATLA CRP_DONGU
+CRP_DINAMIK:
+    YUKLE R0, OP_KOPYALA
+    YUKLE R1, 1
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+CRP_OP_SEC:
+    KARSILASTIR_S R3, TOK_CARPI
+    ATLA_ESIT CO_CARP
+    KARSILASTIR_S R3, TOK_BOLU
+    ATLA_ESIT CO_BOL
+    KARSILASTIR_S R3, TOK_MOD
+    ATLA_ESIT CO_MOD
+    ; << veya >> : 13 baytlik temiz dongu (degisken kaydirma!)
+    YUKLE R1, G_KOD_POS
+    OKU16 R2, R1               ; R2 = L_BAS
+    YIGINA_AT R3               ; tok (SOL_KAY / SAG_KAY)
+    YIGINA_AT R2               ; L_BAS
+    ARTIR R2, 13               ; L_BIT = L_BAS + 13
+    YUKLE R0, OP_ATLA_S
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S16
+    YIGINDAN_AL R2             ; L_BAS
+    YIGINDAN_AL R3             ; tok
+    YIGINA_AT R2               ; L_BAS tekrar sakla
+    KARSILASTIR_S R3, TOK_SOL_KAY
+    ATLA_ESIT CO_SKAY
+    YUKLE R0, OP_SAGA_KAYDIR
+    ATLA CO_KAY_YAY
+CO_SKAY:
+    YUKLE R0, OP_SOLA_KAYDIR
+CO_KAY_YAY:
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S8
+    YUKLE R0, OP_AZALT
+    YUKLE R1, 1
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S8
+    YIGINDAN_AL R1             ; L_BAS
+    YUKLE R0, OP_ATLA
+    CAGIR YAY_ADR
+    ATLA CRP_DONGU
+
+CO_CARP:
+    YUKLE R0, OP_CARP
+    ATLA CO_ALU_YAY
+CO_BOL:
+    YUKLE R0, OP_BOL
+    ATLA CO_ALU_YAY
+CO_MOD:
+    YUKLE R0, OP_MOD
+CO_ALU_YAY:
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    ATLA CRP_DONGU
+
+; TEKLI_IFADE (-, ~, !)
+TEKLI_IFADE:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_EKSI
+    ATLA_ESIT TK_EKSI
+    KARSILASTIR_S R0, TOK_DEGIL_BIT
+    ATLA_ESIT TK_DEGIL
+    KARSILASTIR_S R0, TOK_UNLEM
+    ATLA_ESIT TK_UNLEM
+    ATLA ATOM
+TK_EKSI:
+    CAGIR SONRAKI_TOK
+    CAGIR TEKLI_IFADE
+    YUKLE R0, OP_NEGATIF
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    DON
+TK_DEGIL:
+    CAGIR SONRAKI_TOK
+    CAGIR TEKLI_IFADE
+    YUKLE R0, OP_DEGIL
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    DON
+TK_UNLEM:
+    CAGIR SONRAKI_TOK
+    CAGIR TEKLI_IFADE
+    ; KARSILASTIR_S R0, 0; YUKLE R0, 0; ?ESIT YUKLE R0, 1
+    YUKLE R0, OP_KARSILASTIR_S
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S8
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_ESIT_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S16
+    DON
+
+; ATOM: sayi | "metin" | (ifade) | ID(...) | ID[idx] | ID
+ATOM:
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_SAYI
+    ATLA_ESIT AT_SAYI
+    KARSILASTIR_S R0, TOK_METIN
+    ATLA_ESIT AT_METIN
+    KARSILASTIR_S R0, TOK_AC_PAR
+    ATLA_ESIT AT_PARANTEZ
+    KARSILASTIR_S R0, TOK_ID
+    ATLA_ESIT AT_ID
+    YUKLE R0, ERR_SOZDIZIMI
+    ATLA HATA_VER
+
+AT_SAYI:
+    YUKLE R1, G_TOK_SAYI
+    OKU16 R2, R1
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    CAGIR YAY_OP1_S16
+    CAGIR SONRAKI_TOK
+    DON
+
+AT_METIN:
+    ; Inline ASCII metin: ATLA str_son; <baytlar>, 0; str_son: YUKLE R0, str_bas
+    YUKLE R0, OP_ATLA
+    YUKLE R1, 0
+    CAGIR YAY_ADR
+    YUKLE R1, G_KOD_POS
+    OKU16 R2, R1               ; R2 = str_bas (atla_yer = str_bas - 2)
+    YIGINA_AT R2               ; str_bas sakla
+    YUKLE R3, T_TOK_METIN
+AT_MET_DONGU:
+    OKU R0, R3
+    CAGIR YAY8
+    KARSILASTIR_S R0, 0
+    ATLA_ESIT AT_MET_SON
+    ARTIR R3, 1
+    ATLA AT_MET_DONGU
+AT_MET_SON:
+    YIGINDAN_AL R2             ; R2 = str_bas
+    KOPYALA R0, R2
+    AZALT R0, 2                ; atla_yer
+    YUKLE R3, G_KOD_POS
+    OKU16 R1, R3               ; R1 = str_son
+    CAGIR YAMA16
+    ; YUKLE R0, str_bas (R2)
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    CAGIR YAY_OP1_S16
+    CAGIR SONRAKI_TOK
+    DON
+
+AT_PARANTEZ:
+    CAGIR SONRAKI_TOK
+    CAGIR IFADE
+    YUKLE R0, TOK_KAPA_PAR
+    CAGIR BEKLE
+    DON
+
+AT_ID:
+    ; Oncelikle mevcut adin nereye ait oldugunu cozmeden once kopyala!
+    ; Dikkat: ATOM icinde ic ice fonk(a, fonk2(b)) olabilir, bu yuzden adini
+    ; ya aninda sembol indeksine cevirecegiz ya da cagriysa CAGRI_DERLE'ye hemen verecegiz!
+    YUKLE R0, G_ATOM_AD
+    YUKLE R1, T_TOK_METIN
+    CAGIR STR_KOPYALA
+    CAGIR SONRAKI_TOK
+
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_AC_PAR
+    ATLA_ESIT AT_CAGRI
+    KARSILASTIR_S R0, TOK_AC_KOS
+    ATLA_ESIT AT_DIZI_OKU
+
+    ; 1) Yerel / Parametre mi?
+    YUKLE R0, G_ATOM_AD
+    CAGIR YEREL_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_ESIT AT_GLOBAL_OKU
+    SOLA_KAYDIR R0, 1
+    YUKLE R1, T_YER_OFSET
+    TOPLA R1, R0
+    OKU16 R0, R1
+    CAGIR YAY_YEREL_ADR        ; R1 = FP + ofset
+    YUKLE R0, OP_OKU16
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+
+AT_GLOBAL_OKU:
+    YUKLE R0, G_ATOM_AD
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_DEGIL AT_GL_BULDU
+    YUKLE R0, ERR_TANIMSIZ
+    ATLA HATA_VER
+AT_GL_BULDU:
+    YUKLE R1, T_SEM_TUR
+    TOPLA R1, R0
+    OKU R3, R1                 ; R3 = tur
+    SOLA_KAYDIR R0, 1
+    YUKLE R1, T_SEM_DEG
+    TOPLA R1, R0
+    OKU16 R2, R1               ; R2 = deger veya adres
+    KARSILASTIR_S R3, SEM_VAR
+    ATLA_ESIT AT_GL_VAR
+    ; SEM_SABIT, SEM_BAYT (taban adr), SEM_KELIME (taban adr), SEM_FONK (kod adr) -> YUKLE R0, R2
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    CAGIR YAY_OP1_S16
+    DON
+AT_GL_VAR:
+    ; YUKLE R1, adr; OKU16 R0, R1
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_OKU16
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+
+AT_DIZI_OKU:
+    YUKLE R0, G_ATOM_AD
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_DEGIL AT_DZ_TUR
+    YUKLE R0, ERR_TANIMSIZ
+    ATLA HATA_VER
+AT_DZ_TUR:
+    YUKLE R1, T_SEM_TUR
+    TOPLA R1, R0
+    OKU R1, R1                 ; tur
+    KARSILASTIR_S R1, SEM_BAYT
+    ATLA_ESIT AT_DZ_OK
+    KARSILASTIR_S R1, SEM_KELIME
+    ATLA_ESIT AT_DZ_OK
+    YUKLE R0, ERR_TANIMSIZ
+    ATLA HATA_VER
+AT_DZ_OK:
+    YIGINA_AT R1               ; [SP+2] = tur
+    SOLA_KAYDIR R0, 1
+    YUKLE R2, T_SEM_DEG
+    TOPLA R2, R0
+    OKU16 R2, R2
+    YIGINA_AT R2               ; [SP] = taban adres
+
+    CAGIR SONRAKI_TOK          ; '[' atla
+    CAGIR IFADE                ; indeks -> R0
+    YUKLE R0, TOK_KAPA_KOS
+    CAGIR BEKLE
+
+    YIGINDAN_AL R2             ; taban
+    YIGINDAN_AL R3             ; tur
+    KARSILASTIR_S R3, SEM_KELIME
+    ATLA_DEGIL AT_DZ_TOPLA
+    YIGINA_AT R2
+    YUKLE R0, OP_SOLA_KAYDIR
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP1_S8
+    YIGINDAN_AL R2
+AT_DZ_TOPLA:
+    ; YUKLE R1, taban
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S16
+    ; TOPLA R0, R1
+    YUKLE R0, OP_TOPLA
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    ; OKU R0, R0 veya OKU16 R0, R0
+    KARSILASTIR_S R3, SEM_KELIME
+    ATLA_ESIT AT_DZ_OKU16
+    YUKLE R0, OP_OKU
+    ATLA AT_DZ_OKU_SON
+AT_DZ_OKU16:
+    YUKLE R0, OP_OKU16
+AT_DZ_OKU_SON:
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    DON
+
+AT_CAGRI:
+    YUKLE R0, G_ATOM_AD
+    CAGIR CAGRI_DERLE
+    DON
+
+; =============================================================================
+; 8. YERLESIK DONANIM KOMUTLARI (22 ADET) VE KULLANICI FONKSIYON CAGRILARI
+; =============================================================================
+; CAGRI_DERLE: R0 = cagri adi ptr (mevcut token TOK_AC_PAR!)
+; ONEMLI: Ic ice cagrilarda `G_ATOM_AD` / `G_DEYIM_AD` ezilebilecegi icin
+; argumanlari ayristirmadan ONCE bu cagrinin ya yerlesik ID'sini ya da
+; kullanici fonksiyon sembol indeksini hemen cozup YIGINA saklariz!
+CAGRI_DERLE:
+    ; 1) Yerlesik donanim komut tablosunu tara (INTRINSIC_TABLO: KELIME ad_adr, KELIME id ... 0)
+    KOPYALA R3, R0             ; R3 = cagri adi
+    YUKLE R2, INTRINSIC_TABLO
+CD_INT_DONGU:
+    OKU16 R1, R2
+    KARSILASTIR_S R1, 0
+    ATLA_ESIT CD_KULLANICI
+    KOPYALA R0, R3
+    CAGIR STR_ESIT
+    KARSILASTIR_S R0, 1
+    ATLA_ESIT CD_INT_BULDU
+    ARTIR R2, 4
+    ATLA CD_INT_DONGU
+
+CD_INT_BULDU:
+    ARTIR R2, 2
+    OKU16 R0, R2               ; R0 = intrinsic ID (1..22)
+    YIGINA_AT R0               ; ID'yi yigina sakla (ic ice cagri guvenli!)
+    CAGIR SONRAKI_TOK          ; '(' atla
+    YIGINDAN_AL R0
+    ; 0-argumanli (1..6)
+    KARSILASTIR_S R0, 6
+    ATLA_BUYUK CD_INT_1ARG_KONT
+    YIGINA_AT R0
+    YUKLE R0, TOK_KAPA_PAR
+    CAGIR BEKLE
+    YIGINDAN_AL R3
+    KARSILASTIR_S R3, 1
+    ATLA_ESIT CI_SIL
+    KARSILASTIR_S R3, 2
+    ATLA_ESIT CI_GUNCELLE
+    KARSILASTIR_S R3, 3
+    ATLA_ESIT CI_KARE
+    KARSILASTIR_S R3, 4
+    ATLA_ESIT CI_DUR
+    KARSILASTIR_S R3, 5
+    ATLA_ESIT CI_RASTGELE
+    ; 6 = zaman()
+    YUKLE R0, OP_ZAMAN_OKU
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    DON
+CI_SIL:
+    YUKLE R0, OP_EKRAN_SIL
+    CAGIR YAY8
+    DON
+CI_GUNCELLE:
+    YUKLE R0, OP_EKRAN_GUNCELLE
+    CAGIR YAY8
+    DON
+CI_KARE:
+    YUKLE R0, OP_KARE_BEKLE
+    CAGIR YAY8
+    DON
+CI_DUR:
+    YUKLE R0, OP_DUR
+    CAGIR YAY8
+    DON
+CI_RASTGELE:
+    YUKLE R0, OP_RASTGELE
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    DON
+
+CD_INT_1ARG_KONT:
+    ; 11 = tus(sabit)
+    KARSILASTIR_S R0, 11
+    ATLA_ESIT CI_TUS
+    ; 7..10: 1 ifade argumanli (oku8, oku16, sinus, mutlak)
+    KARSILASTIR_S R0, 10
+    ATLA_BUYUK CD_INT_2ARG_KONT
+    YIGINA_AT R0
+    CAGIR IFADE
+    YUKLE R0, TOK_KAPA_PAR
+    CAGIR BEKLE
+    YIGINDAN_AL R3
+    KARSILASTIR_S R3, 7
+    ATLA_ESIT CI_OKU8
+    KARSILASTIR_S R3, 8
+    ATLA_ESIT CI_OKU16
+    KARSILASTIR_S R3, 9
+    ATLA_ESIT CI_SINUS
+    ; 10 = mutlak(a)
+    YUKLE R0, OP_MUTLAK
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    DON
+CI_OKU8:
+    YUKLE R0, OP_OKU
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    DON
+CI_OKU16:
+    YUKLE R0, OP_OKU16
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    DON
+CI_SINUS:
+    YUKLE R0, OP_SINUS
+    YUKLE R1, 0
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    DON
+CI_TUS:
+    CAGIR SABIT_IFADE_COZ      ; R0 = tus kodu
+    YIGINA_AT R0
+    YUKLE R0, TOK_KAPA_PAR
+    CAGIR BEKLE
+    YIGINDAN_AL R2
+    YUKLE R0, OP_TUS_DURUMU
+    YUKLE R1, 0
+    CAGIR YAY_OP1_S8
+    DON
+
+CD_INT_2ARG_KONT:
+    ; 12..17: 2 argumanli (yaz8, yaz16, piksel, sondur, piksel_oku, ses)
+    KARSILASTIR_S R0, 17
+    ATLA_BUYUK CD_INT_3ARG_KONT
+    YIGINA_AT R0
+    CAGIR IFADE                ; arg1 -> R0
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R0, TOK_VIRGUL
+    CAGIR BEKLE
+    CAGIR IFADE                ; arg2 -> R0
+    YUKLE R0, TOK_KAPA_PAR
+    CAGIR BEKLE
+    YIGINDAN_AL R3
+    ; 12=yaz8(adr,val), 13=yaz16(adr,val) -> R0=val, R1=adr!
+    KARSILASTIR_S R3, 12
+    ATLA_ESIT CI_YAZ8
+    KARSILASTIR_S R3, 13
+    ATLA_ESIT CI_YAZ16
+    ; Diger 2-argumanlilar (14..17): R0=arg1, R1=arg2!
+    YIGINA_AT R3
+    YUKLE R0, OP_KOPYALA
+    YUKLE R1, 1
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YIGINDAN_AL R3
+    KARSILASTIR_S R3, 14
+    ATLA_ESIT CI_PIKSEL
+    KARSILASTIR_S R3, 15
+    ATLA_ESIT CI_SONDUR
+    KARSILASTIR_S R3, 16
+    ATLA_ESIT CI_PIKSEL_OKU
+    ; 17 = ses(frek, sure)
+    YUKLE R0, OP_SES_CAL
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+CI_YAZ8:
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+    YUKLE R0, OP_YAZ
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+CI_YAZ16:
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+    YUKLE R0, OP_YAZ16
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+CI_PIKSEL:
+    YUKLE R0, OP_PIKSEL_YAK
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+CI_SONDUR:
+    YUKLE R0, OP_PIKSEL_SONDUR
+    YUKLE R1, 0
+    YUKLE R2, 1
+    CAGIR YAY_OP2
+    DON
+CI_PIKSEL_OKU:
+    YUKLE R0, OP_PIKSEL_OKU
+    YUKLE R1, 0
+    YUKLE R2, 0
+    YUKLE R3, 1
+    CAGIR YAY_OP3
+    DON
+
+CD_INT_3ARG_KONT:
+    ; 18=kopyala(dst,src,n), 19=doldur(dst,val,n)
+    KARSILASTIR_S R0, 19
+    ATLA_BUYUK CD_INT_4ARG
+    YIGINA_AT R0
+    CAGIR IFADE                ; arg1
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R0, TOK_VIRGUL
+    CAGIR BEKLE
+    CAGIR IFADE                ; arg2
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R0, TOK_VIRGUL
+    CAGIR BEKLE
+    CAGIR IFADE                ; arg3 -> R0
+    YUKLE R0, TOK_KAPA_PAR
+    CAGIR BEKLE
+    ; R2=arg3, R1=arg2, R0=arg1
+    YUKLE R0, OP_KOPYALA
+    YUKLE R1, 2
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YIGINDAN_AL R3
+    KARSILASTIR_S R3, 18
+    ATLA_ESIT CI_KOPYALA
+    YUKLE R0, OP_BLOK_DOLDUR
+    CAGIR YAY8
+    DON
+CI_KOPYALA:
+    YUKLE R0, OP_BLOK_KOPYALA
+    CAGIR YAY8
+    DON
+
+CD_INT_4ARG:
+    ; 20=cizgi, 21=kutu, 22=dolu (4 arguman + R3 FP koruma!)
+    YIGINA_AT R0
+    CAGIR IFADE                ; a1
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R0, TOK_VIRGUL
+    CAGIR BEKLE
+    CAGIR IFADE                ; a2
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R0, TOK_VIRGUL
+    CAGIR BEKLE
+    CAGIR IFADE                ; a3
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R0, TOK_VIRGUL
+    CAGIR BEKLE
+    CAGIR IFADE                ; a4
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    YUKLE R0, TOK_KAPA_PAR
+    CAGIR BEKLE
+
+    ; FP (R3)'u 0x8EFE'ye yedekle
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, FP_YEDEK
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_YAZ16
+    YUKLE R1, 3
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    ; R3=a4, R2=a3, R1=a2, R0=a1
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 3
+    CAGIR YAY_OP1
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 2
+    CAGIR YAY_OP1
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    ; GPU komutu
+    YIGINDAN_AL R3
+    KARSILASTIR_S R3, 20
+    ATLA_ESIT CI_CIZGI
+    KARSILASTIR_S R3, 21
+    ATLA_ESIT CI_KUTU
+    YUKLE R0, OP_KUTU_DOLDUR
+    ATLA CI_GPU4_YAY
+CI_CIZGI:
+    YUKLE R0, OP_CIZGI_CIZ
+    ATLA CI_GPU4_YAY
+CI_KUTU:
+    YUKLE R0, OP_KUTU_CIZ
+CI_GPU4_YAY:
+    CAGIR YAY8
+    ; FP (R3)'u 0x8EFE'den geri yukle!
+    YUKLE R0, OP_YUKLE
+    YUKLE R1, 0
+    YUKLE R2, FP_YEDEK
+    CAGIR YAY_OP1_S16
+    YUKLE R0, OP_OKU16
+    YUKLE R1, 3
+    YUKLE R2, 0
+    CAGIR YAY_OP2
+    DON
+
+; ---- Kullanici Fonksiyon Cagrisi (Ileri Cagri Destekli!) ----
+CD_KULLANICI:
+    ; R3 = fonksiyon adi -> sembol tablosunda bul veya ileri bildirim ekle!
+    KOPYALA R0, R3
+    CAGIR SEM_BUL
+    YUKLE R1, 0xFFFF
+    KARSILASTIR R0, R1
+    ATLA_DEGIL CDK_MEVCUT
+    ; Ileri bildirim ekle (tur=SEM_FONK, deg=0, ek=0)
+    KOPYALA R0, R3
+    YUKLE R1, SEM_FONK
+    YUKLE R2, 0
+    YUKLE R3, 0
+    CAGIR SEM_EKLE
+    ATLA CDK_HAZIR
+CDK_MEVCUT:
+    YUKLE R1, T_SEM_TUR
+    TOPLA R1, R0
+    OKU R1, R1
+    KARSILASTIR_S R1, SEM_FONK
+    ATLA_ESIT CDK_HAZIR
+    YUKLE R0, ERR_FONK_YOK
+    ATLA HATA_VER
+
+CDK_HAZIR:
+    YIGINA_AT R0               ; [SP+2] = sem_idx
+    CAGIR SONRAKI_TOK          ; '(' atla
+
+    ; Argumanlari degerlendir ve yigina it (argc sayaci yiginda!)
+    YUKLE R0, 0
+    YIGINA_AT R0               ; [SP] = argc
+
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_KAPA_PAR
+    ATLA_ESIT CDK_ARG_BITTI
+
+CDK_ARG_DONGU:
+    CAGIR IFADE
+    YUKLE R0, OP_YIGINA_AT
+    YUKLE R1, 0
+    CAGIR YAY_OP1
+    ; argc += 1
+    YIGINDAN_AL R0
+    ARTIR R0, 1
+    YIGINA_AT R0
+    YUKLE R1, G_TOK
+    OKU16 R0, R1
+    KARSILASTIR_S R0, TOK_VIRGUL
+    ATLA_DEGIL CDK_ARG_BITTI
+    CAGIR SONRAKI_TOK
+    ATLA CDK_ARG_DONGU
+
+CDK_ARG_BITTI:
+    YUKLE R0, TOK_KAPA_PAR
+    CAGIR BEKLE
+
+    YIGINDAN_AL R2             ; R2 = argc
+    YIGINDAN_AL R3             ; R3 = sem_idx
+    YIGINA_AT R2               ; argc sakla (cagri sonrasi SP temizligi icin)
+
+    ; Fonksiyon zaten tanimli mi? (T_SEM_EK[sem_idx] == 1)
+    YUKLE R1, T_SEM_EK
+    TOPLA R1, R3
+    OKU R0, R1
+    KARSILASTIR_S R0, 1
+    ATLA_ESIT CDK_DIREKT
+
+    ; Ileri cagri -> CAGIR 0x0000 + yama tablosuna kaydet!
+    YUKLE R1, G_YAMA_SAY
+    OKU16 R2, R1
+    YUKLE R0, YAMA_MAKS
+    KARSILASTIR R2, R0
+    ATLA_KUCUK CDK_YAMA_OK
+    YUKLE R0, ERR_YAMA_DOLU
+    ATLA HATA_VER
+CDK_YAMA_OK:
+    YIGINA_AT R3               ; sem_idx
+    YUKLE R0, OP_CAGIR
+    YUKLE R1, 0
+    CAGIR YAY_ADR
+    YUKLE R1, G_KOD_POS
+    OKU16 R0, R1
+    AZALT R0, 2                ; yama yeri
+    YIGINDAN_AL R3             ; sem_idx
+    YUKLE R1, G_YAMA_SAY
+    OKU16 R2, R1               ; idx
+    KOPYALA R1, R2
+    SOLA_KAYDIR R1, 1
+    YIGINA_AT R2
+    YUKLE R2, T_YAMA_YER
+    TOPLA R2, R1
+    YAZ16 R0, R2
+    YUKLE R2, T_YAMA_SEM
+    TOPLA R2, R1
+    YAZ16 R3, R2
+    YIGINDAN_AL R2
+    ARTIR R2, 1
+    YUKLE R1, G_YAMA_SAY
+    YAZ16 R2, R1
+    ATLA CDK_TEMIZLE
+
+CDK_DIREKT:
+    SOLA_KAYDIR R3, 1
+    YUKLE R1, T_SEM_DEG
+    TOPLA R1, R3
+    OKU16 R1, R1               ; hedef kod adresi
+    YUKLE R0, OP_CAGIR
+    CAGIR YAY_ADR
+
+CDK_TEMIZLE:
+    YIGINDAN_AL R2             ; R2 = argc
+    KARSILASTIR_S R2, 0
+    ATLA_ESIT CDK_BITTI
+    KARSILASTIR_S R2, 1
+    ATLA_ESIT CDK_TEM_1
+    KARSILASTIR_S R2, 2
+    ATLA_ESIT CDK_TEM_2
+    ; SP_OKU R1; ARTIR R1, argc*2; SP_YAZ R1
+    YIGINA_AT R2
+    YUKLE R0, OP_SP_OKU
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+    YIGINDAN_AL R2
+    SOLA_KAYDIR R2, 1
+    YUKLE R0, OP_ARTIR
+    YUKLE R1, 1
+    CAGIR YAY_OP1_S8
+    YUKLE R0, OP_SP_YAZ
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+    DON
+CDK_TEM_2:
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+CDK_TEM_1:
+    YUKLE R0, OP_YIGINDAN_AL
+    YUKLE R1, 1
+    CAGIR YAY_OP1
+CDK_BITTI:
+    DON
+
+; =============================================================================
+; 9. SALT OKUNUR ASCII ANAHTAR KELIME VE YERLESIK KOMUT TABLOLARI (< 0x3000)
+; =============================================================================
+STR_ANA:       ASCII "ana"
+
+KW_SABIT:      ASCII "sabit"
+KW_VAR:        ASCII "var"
+KW_BAYT:       ASCII "bayt"
+KW_KELIME:     ASCII "kelime"
+KW_IS:         ASCII "is"
+KW_YEREL:      ASCII "yerel"
+KW_EGER:       ASCII "eger"
+KW_DEGILSE:    ASCII "degilse"
+KW_IKEN:       ASCII "iken"
+KW_DON:        ASCII "don"
+KW_KIR:        ASCII "kir"
+KW_DEVAM:      ASCII "devam"
+KW_VE:         ASCII "ve"
+KW_VEYA:       ASCII "veya"
+
+KELIME_TABLO:
+    KELIME KW_SABIT,   TOK_SABIT
+    KELIME KW_VAR,     TOK_VAR
+    KELIME KW_BAYT,    TOK_BAYT
+    KELIME KW_KELIME,  TOK_KELIME
+    KELIME KW_IS,      TOK_IS
+    KELIME KW_YEREL,   TOK_YEREL
+    KELIME KW_EGER,    TOK_EGER
+    KELIME KW_DEGILSE, TOK_DEGILSE
+    KELIME KW_IKEN,    TOK_IKEN
+    KELIME KW_DON,     TOK_DON
+    KELIME KW_KIR,     TOK_KIR
+    KELIME KW_DEVAM,   TOK_DEVAM
+    KELIME KW_VE,      TOK_VE
+    KELIME KW_VEYA,    TOK_VEYA
+    KELIME 0, 0
+
+IN_SIL:        ASCII "sil"
+IN_GUNCELLE:   ASCII "guncelle"
+IN_KARE:       ASCII "kare"
+IN_DUR:        ASCII "dur"
+IN_RASTGELE:   ASCII "rastgele"
+IN_ZAMAN:      ASCII "zaman"
+IN_OKU8:       ASCII "oku8"
+IN_OKU16:      ASCII "oku16"
+IN_SINUS:      ASCII "sinus"
+IN_MUTLAK:     ASCII "mutlak"
+IN_TUS:        ASCII "tus"
+IN_YAZ8:       ASCII "yaz8"
+IN_YAZ16:      ASCII "yaz16"
+IN_PIKSEL:     ASCII "piksel"
+IN_SONDUR:     ASCII "sondur"
+IN_PIKSEL_OKU: ASCII "piksel_oku"
+IN_SES:        ASCII "ses"
+IN_KOPYALA:    ASCII "kopyala"
+IN_DOLDUR:     ASCII "doldur"
+IN_CIZGI:      ASCII "cizgi"
+IN_KUTU:       ASCII "kutu"
+IN_DOLU:       ASCII "dolu"
+
+INTRINSIC_TABLO:
+    KELIME IN_SIL,        1
+    KELIME IN_GUNCELLE,   2
+    KELIME IN_KARE,       3
+    KELIME IN_DUR,        4
+    KELIME IN_RASTGELE,   5
+    KELIME IN_ZAMAN,      6
+    KELIME IN_OKU8,       7
+    KELIME IN_OKU16,      8
+    KELIME IN_SINUS,      9
+    KELIME IN_MUTLAK,     10
+    KELIME IN_TUS,        11
+    KELIME IN_YAZ8,       12
+    KELIME IN_YAZ16,      13
+    KELIME IN_PIKSEL,     14
+    KELIME IN_SONDUR,     15
+    KELIME IN_PIKSEL_OKU, 16
+    KELIME IN_SES,        17
+    KELIME IN_KOPYALA,    18
+    KELIME IN_DOLDUR,     19
+    KELIME IN_CIZGI,      20
+    KELIME IN_KUTU,       21
+    KELIME IN_DOLU,       22
+    KELIME 0, 0
+
+; =============================================================================
+; 10. DERLEYICI RAM VERILERI VE TABLOLARI (@0x3700 .. < 0x4900, TAMAMI SIFIR)
+; =============================================================================
+@0x3700
+
+G_KAY_PTR:     BOSLUK 2
+G_SATIR:       BOSLUK 2
+G_TOK:         BOSLUK 2
+G_TOK_SAYI:    BOSLUK 2
+G_KOD_POS:     BOSLUK 2
+G_VERI_POS:    BOSLUK 2
+G_HAVUZ_POS:   BOSLUK 2
+G_SEM_SAY:     BOSLUK 2
+G_YER_SAY:     BOSLUK 2
+G_YER_HPOS:    BOSLUK 2
+G_PARAM_SAY:   BOSLUK 2
+G_YEREL_SAY:   BOSLUK 2
+G_CERCEVE:     BOSLUK 2
+G_YAMA_SAY:    BOSLUK 2
+G_DONGU_DER:   BOSLUK 2
+G_KIR_SAY:     BOSLUK 2
+G_SON_ETIKET:  BOSLUK 2
+
+T_TOK_METIN:   BOSLUK 96
+G_GEC_AD:      BOSLUK 32
+G_DEYIM_AD:    BOSLUK 32
+G_ATOM_AD:     BOSLUK 32
+
+T_ISIM_HAVUZ:  BOSLUK 2048
+T_SEM_AD:      BOSLUK 480      ; 240 * 2
+T_SEM_TUR:     BOSLUK 240
+T_SEM_DEG:     BOSLUK 480      ; 240 * 2
+T_SEM_EK:      BOSLUK 240
+
+T_YER_HAVUZ:   BOSLUK 256
+T_YER_AD:      BOSLUK 32       ; 16 * 2
+T_YER_OFSET:   BOSLUK 32       ; 16 * 2
+
+T_YAMA_YER:    BOSLUK 192      ; 96 * 2
+T_YAMA_SEM:    BOSLUK 192      ; 96 * 2
+
+T_DONGU_BAS:   BOSLUK 32       ; 16 * 2
+T_KIR_YER:     BOSLUK 64       ; 32 * 2
+T_KIR_DER:     BOSLUK 32

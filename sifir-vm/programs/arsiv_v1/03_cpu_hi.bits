@@ -1,0 +1,60 @@
+; ======================================================================
+; ADIM 2B: İLK HEDEFİMİZ — SAF 0 VE 1 MAKİNE KODUYLA EKRANA "Hi"!
+; ======================================================================
+; Bu dosya VRAM'e HİÇ dokunmadan yalnızca 0x0000 (Program RAM) içine
+; yüklenir. Ekran başta simsiyahtır!
+;
+; Pencerede [SPACE] ile satır satır ya da [ENTER] ile canlı izleyebilirsin.
+; İşlemcimiz kendi kendine:
+;   - 0x8000'den başlayıp +16 ekleyerek 6 satırlık 'H' çizer
+;   - 0x8001'e (2. sütun baytına!) geçip +16 ekleyerek 'i' çizer
+;   - Sonra DUR (0000_0000) komutuyla durur!
+;
+; Komutlar:
+;   0000_0000 = DUR
+;   0000_0001 = YUKLE [reg] [üst] [alt]
+;   0000_0010 = YAZ   [veri_reg] [adres_reg]
+;   0000_0011 = TOPLA [hedef_reg] [kaynak_reg]
+; ======================================================================
+
+@00000000_00000000
+
+0000_0001  0000_0000  10000000 00000000 ;R0'a ekranı veriyoz
+
+0000_0001  0000_0001  00000000 00010000 ;R1'e satır atlama değerini veriyoz
+
+0000_0001  0000_0010  00000000 00110000 ;R2'e ye boyanacak piksel adresini veriyoz
+
+0000_0010  0000_0010  0000_0000 ;R0'a R2'yi yazıyoz, yaz komutu, neyi sorusu, nereye sorusu
+
+0000_0011  0000_0000  0000_0001 ;R0 + R1 = satır atlamış olduk
+ 
+0000_0001  0000_0010  00000000 01001000 ;R2'ye boyanacak farklı piksel adreslerini veriyoz
+
+;geri kalanı  aynı döngü
+
+0000_0010  0000_0010  0000_0000
+
+0000_0011  0000_0000  0000_0001
+
+0000_0001  0000_0010  00000000 10000100
+
+0000_0010  0000_0010  0000_0000
+
+0000_0011  0000_0000  0000_0001
+
+0000_0001  0000_0010  00000000 11111100
+
+0000_0010  0000_0010  0000_0000
+
+0000_0011  0000_0000  0000_0001
+
+0000_0001  0000_0010  00000000 10000100
+
+0000_0010  0000_0010  0000_0000
+
+0000_0011  0000_0000  0000_0001
+
+0000_0010  0000_0010  0000_0000
+
+0000_0000

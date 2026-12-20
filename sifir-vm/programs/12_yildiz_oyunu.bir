@@ -1,0 +1,232 @@
+# =============================================================================
+# 12_yildiz_oyunu.bir — `.bir` Diliyle Yazilmis 60 FPS Uzay Savasi Oyunu!
+# =============================================================================
+# Kontroller:
+#   [SOL / SAG] veya [A / D] : Uzay gemisini hareket ettir
+#   [BOSLUK]                 : Lazer atesle!
+#   [ENTER]                  : Oyun biterse yeniden baslat
+#
+# Calistirmak icin:
+#   cargo run --release -- --run programs/12_yildiz_oyunu.bir
+#   cargo run --release -- --kare 40 programs/12_yildiz_oyunu.bir
+# =============================================================================
+
+sabit TUS_A      = 1
+sabit TUS_D      = 4
+sabit TUS_BOSLUK = 27
+sabit TUS_ENTER  = 29
+sabit TUS_SOL    = 33
+sabit TUS_SAG    = 34
+
+sabit METEOR_SAY = 6
+sabit YILDIZ_SAY = 12
+
+var gemi_x
+var lazer_aktif
+var lazer_x
+var lazer_y
+var skor
+var can
+var bitti
+var sayac
+
+kelime mx[6]
+kelime my[6]
+kelime mhiz[6]
+kelime yx[12]
+kelime yy[12]
+
+is meteor_sifirla(i, yukari) {
+    mx[i] = 6 + (rastgele() % 116)
+    eger yukari != 0 {
+        my[i] = 6 + (rastgele() % 12)
+    } degilse {
+        my[i] = 6 + (rastgele() % 28)
+    }
+    mhiz[i] = 1 + (rastgele() % 2)
+}
+
+is oyunu_baslat() {
+    yerel i
+    gemi_x = 64
+    lazer_aktif = 0
+    skor = 0
+    can = 3
+    bitti = 0
+    sayac = 0
+
+    i = 0
+    iken i < METEOR_SAY {
+        meteor_sifirla(i, 0)
+        i = i + 1
+    }
+    i = 0
+    iken i < YILDIZ_SAY {
+        yx[i] = 2 + (rastgele() % 124)
+        yy[i] = 8 + (rastgele() % 52)
+        i = i + 1
+    }
+}
+
+is ust_bar_ciz() {
+    yerel i, doluluk
+    # Ust sinir cizgisi
+    cizgi(0, 6, 127, 6)
+    # Can gostergesi (sol ust: 3 kucuk dolu kare)
+    i = 0
+    iken i < can {
+        dolu(3 + i * 6, 1, 4, 4)
+        i = i + 1
+    }
+    # Skor cubugu (sag ust)
+    kutu(40, 1, 84, 4)
+    doluluk = skor * 2
+    eger doluluk > 82 { doluluk = 82 }
+    eger doluluk > 0 {
+        dolu(41, 2, doluluk, 2)
+    }
+}
+
+is gemi_ciz(x) {
+    # Ucgen uzay gemisi
+    cizgi(x, 53, x - 6, 61)
+    cizgi(x, 53, x + 6, 61)
+    cizgi(x - 6, 61, x + 6, 61)
+    dolu(x - 1, 57, 3, 3)
+}
+
+is guncelle_oyun() {
+    yerel i, dx, dy
+
+    # Yildiz kaydirma
+    i = 0
+    iken i < YILDIZ_SAY {
+        yy[i] = yy[i] + 1
+        eger yy[i] > 62 {
+            yy[i] = 8
+            yx[i] = 2 + (rastgele() % 124)
+        }
+        i = i + 1
+    }
+
+    # Gemi hareketi
+    eger tus(TUS_SOL) veya tus(TUS_A) {
+        eger gemi_x > 9 { gemi_x = gemi_x - 2 }
+    }
+    eger tus(TUS_SAG) veya tus(TUS_D) {
+        eger gemi_x < 118 { gemi_x = gemi_x + 2 }
+    }
+
+    # Lazer atesleme
+    eger tus(TUS_BOSLUK) ve lazer_aktif == 0 {
+        lazer_aktif = 1
+        lazer_x = gemi_x
+        lazer_y = 51
+        ses(880, 18)
+    }
+
+    # Lazer hareketi
+    eger lazer_aktif != 0 {
+        eger lazer_y <= 9 {
+            lazer_aktif = 0
+        } degilse {
+            lazer_y = lazer_y - 3
+        }
+    }
+
+    # Meteor guncelleme ve carpisma kontrolu
+    sayac = sayac + 1
+    i = 0
+    iken i < METEOR_SAY {
+        eger (sayac & 1) == 0 {
+            my[i] = my[i] + mhiz[i]
+        }
+
+        # Lazer meteora carpti mi?
+        eger lazer_aktif != 0 {
+            dx = mutlak(mx[i] - lazer_x)
+            dy = mutlak(my[i] - lazer_y)
+            eger dx <= 4 ve dy <= 5 {
+                lazer_aktif = 0
+                skor = skor + 1
+                ses(1200, 22)
+                meteor_sifirla(i, 1)
+                i = i + 1
+                devam
+            }
+        }
+
+        # Meteor gemiye carpti mi?
+        eger my[i] >= 51 ve my[i] <= 62 {
+            dx = mutlak(mx[i] - gemi_x)
+            eger dx <= 7 {
+                can = can - 1
+                ses(220, 60)
+                meteor_sifirla(i, 1)
+                eger can == 0 {
+                    bitti = 1
+                }
+                i = i + 1
+                devam
+            }
+        }
+
+        # Alta ulastiysa yukaridan yeniden gelsin
+        eger my[i] > 62 {
+            meteor_sifirla(i, 1)
+        }
+        i = i + 1
+    }
+}
+
+is sahne_ciz() {
+    yerel i
+    sil()
+    ust_bar_ciz()
+
+    # Arka plan yildizlari
+    i = 0
+    iken i < YILDIZ_SAY {
+        piksel(yx[i], yy[i])
+        i = i + 1
+    }
+
+    # Meteorlar (donen elmas/kutu seklinde)
+    i = 0
+    iken i < METEOR_SAY {
+        kutu(mx[i] - 2, my[i] - 2, 5, 5)
+        piksel(mx[i], my[i])
+        i = i + 1
+    }
+
+    # Lazer isini
+    eger lazer_aktif != 0 {
+        cizgi(lazer_x, lazer_y, lazer_x, lazer_y - 4)
+    }
+
+    # Uzay gemisi
+    gemi_ciz(gemi_x)
+
+    # Oyun bitti cercevesi
+    eger bitti != 0 {
+        dolu(34, 22, 60, 20)
+        kutu(32, 20, 64, 24)
+    }
+
+    guncelle()
+}
+
+is ana() {
+    oyunu_baslat()
+    iken 1 {
+        eger bitti == 0 {
+            guncelle_oyun()
+        } degilse {
+            eger tus(TUS_ENTER) {
+                oyunu_baslat()
+            }
+        }
+        sahne_ciz()
+        kare()
+    }
+}

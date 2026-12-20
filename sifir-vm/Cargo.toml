@@ -1,0 +1,8 @@
+[package]
+name = "sifir-vm"
+version = "0.1.0"
+edition = "2024"
+description = "SIFIR-VM: Sifirdan icat edilen sanal bilgisayar (0 ve 1'den isletim sistemine)"
+
+# Sifir harici bagimlilik: Tamamen saf Rust + Windows Win32 API
+[dependencies]

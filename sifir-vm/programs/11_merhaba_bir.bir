@@ -1,0 +1,87 @@
+# =============================================================================
+# 11_merhaba_bir.bir — Ilk `.bir` Programimiz! (60 FPS Donen Yildiz & "BIR 1.0")
+# =============================================================================
+# Calistirmak icin:
+#   cargo run --release -- --run programs/11_merhaba_bir.bir
+#   cargo run --release -- --kare 15 programs/11_merhaba_bir.bir
+# =============================================================================
+
+sabit MERKEZ_X = 94
+sabit MERKEZ_Y = 34
+sabit YARICAP  = 20
+
+# Kucuk 5x7 vektor harflerle "BIR 1.0" yazisi cizer (cizgi + kutu ile!)
+is baslik_ciz() {
+    # Dis cerceve
+    kutu(1, 1, 126, 62)
+    cizgi(60, 2, 60, 61)
+
+    # 'B' (x=8..18, y=12..30)
+    cizgi(8, 12, 8, 30)
+    cizgi(8, 12, 16, 12)
+    cizgi(16, 12, 18, 14)
+    cizgi(18, 14, 18, 19)
+    cizgi(18, 19, 16, 21)
+    cizgi(8, 21, 16, 21)
+    cizgi(16, 21, 18, 23)
+    cizgi(18, 23, 18, 28)
+    cizgi(18, 28, 16, 30)
+    cizgi(8, 30, 16, 30)
+
+    # 'I' (x=25..33, y=12..30)
+    cizgi(25, 12, 33, 12)
+    cizgi(29, 12, 29, 30)
+    cizgi(25, 30, 33, 30)
+
+    # 'R' (x=40..50, y=12..30)
+    cizgi(40, 12, 40, 30)
+    cizgi(40, 12, 48, 12)
+    cizgi(48, 12, 50, 14)
+    cizgi(50, 14, 50, 19)
+    cizgi(50, 19, 48, 21)
+    cizgi(40, 21, 48, 21)
+    cizgi(44, 21, 50, 30)
+
+    # Alt serit: "1.0" (y=40..52)
+    # '1'
+    cizgi(16, 42, 19, 40)
+    cizgi(19, 40, 19, 52)
+    cizgi(16, 52, 22, 52)
+    # '.'
+    dolu(28, 50, 2, 2)
+    # '0'
+    kutu(35, 40, 8, 13)
+    cizgi(36, 51, 41, 41)
+}
+
+# 5 koseli donen yildiz cizer (donanim SINUS komutu ile!)
+is yildiz_ciz(aci) {
+    yerel i, a1, a2, x1, y1, x2, y2
+    i = 0
+    iken i < 5 {
+        # Her kose 51 birim (~72 derece); yildiz icin +2 kose (+102) bagla!
+        a1 = (aci + i * 51) & 255
+        a2 = (a1 + 102) & 255
+        x1 = MERKEZ_X + (sinus((a1 + 64) & 255) * YARICAP) / 100
+        y1 = MERKEZ_Y + (sinus(a1) * YARICAP) / 100
+        x2 = MERKEZ_X + (sinus((a2 + 64) & 255) * YARICAP) / 100
+        y2 = MERKEZ_Y + (sinus(a2) * YARICAP) / 100
+        cizgi(x1, y1, x2, y2)
+        i = i + 1
+    }
+    # Merkez kivilcimi
+    dolu(MERKEZ_X - 1, MERKEZ_Y - 1, 3, 3)
+}
+
+is ana() {
+    yerel aci
+    aci = 0
+    iken 1 {
+        sil()
+        baslik_ciz()
+        yildiz_ciz(aci)
+        guncelle()
+        kare()
+        aci = (aci + 2) & 255
+    }
+}

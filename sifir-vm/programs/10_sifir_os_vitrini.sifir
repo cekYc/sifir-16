@@ -1,0 +1,1668 @@
+; ======================================================================
+; SIFIR-OS v1.0 — "64 KOMUT, 4 REGISTER, 64 KB RAM VE 128x64 EKRANLA
+;                  EN FAZLA NE YAPILABILIR?" VITRINI
+; ======================================================================
+; Tamami SIFIR-16 v3 islemcimiz uzerinde, 100% kendi Assembly dilimizle
+; calisan 4 canli uygulama + animasyonlu isletim sistemi menusu:
+;
+;   [1] 3D KUP   : Gercek zamanli 3D perspektif donen tel kafes kup (60 FPS)
+;   [2] YILAN    : Tam oynanabilir arcade Yilan oyunu + skor + ses
+;   [3] TUGLA    : Tam oynanabilir Tugla Kirma (Breakout) fizik oyunu
+;   [4] YASAM    : Conway'in Yasam Oyunu (32x16 hucresel yapay hayat!)
+;
+; Kontroller:
+;   Menude [1..4] -> Uygulama sec
+;   Uygulamada [M] veya [BACKSPACE] -> Ana Menuye don
+;   Oyunlarda [OK TUSLARI] veya [W A S D] | [SPACE] Yeniden baslat / Yeni evren
+;
+; Calistirma:
+;   cargo run --release -- --run programs/10_sifir_os_vitrini.sifir
+; ======================================================================
+
+    ATLA MENU_BASLA
+
+; ======================================================================
+; 1. SIFIR-OS ANA MENU (60 FPS Canli Sinus Dalgali Baslangic Ekrani!)
+; ======================================================================
+MENU_BASLA:
+    ; Klavyeyi temizle
+    YUKLE R1, 36864
+    YUKLE R0, 0
+    YAZ   R0, R1
+    ; Animasyon fazini sifirla
+    YUKLE R1, MENU_FAZ
+    YAZ   R0, R1
+
+MENU_DONGU:
+    EKRAN_SIL
+
+    ; Dis cerceve (0,0) 128x64
+    YUKLE R0, 0
+    YUKLE R1, 0
+    YUKLE R2, 128
+    YUKLE R3, 64
+    KUTU_CIZ
+
+    ; Ust baslik cubugu cizgisi (2, 10) -> (125, 10)
+    YUKLE R0, 2
+    YUKLE R1, 10
+    YUKLE R2, 125
+    YUKLE R3, 10
+    CIZGI_CIZ
+
+    ; Sag panel ayirici cizgisi (73, 10) -> (73, 52)
+    YUKLE R0, 73
+    YUKLE R1, 10
+    YUKLE R2, 73
+    YUKLE R3, 52
+    CIZGI_CIZ
+
+    ; Alt bilgi cubugu cizgisi (2, 52) -> (125, 52)
+    YUKLE R0, 2
+    YUKLE R1, 52
+    YUKLE R2, 125
+    YUKLE R3, 52
+    CIZGI_CIZ
+
+    ; Baslik ve menu yazilari (3x5 piksel font!)
+    YUKLE R0, 4
+    YUKLE R1, 3
+    YUKLE R2, TXT_BASLIK
+    CAGIR YAZI_CIZ
+
+    YUKLE R0, 5
+    YUKLE R1, 14
+    YUKLE R2, TXT_M1
+    CAGIR YAZI_CIZ
+
+    YUKLE R0, 5
+    YUKLE R1, 23
+    YUKLE R2, TXT_M2
+    CAGIR YAZI_CIZ
+
+    YUKLE R0, 5
+    YUKLE R1, 32
+    YUKLE R2, TXT_M3
+    CAGIR YAZI_CIZ
+
+    YUKLE R0, 5
+    YUKLE R1, 41
+    YUKLE R2, TXT_M4
+    CAGIR YAZI_CIZ
+
+    YUKLE R0, 4
+    YUKLE R1, 56
+    YUKLE R2, TXT_ALT
+    CAGIR YAZI_CIZ
+
+    ; Sag panelde canli 60 FPS sinus osiloskop dalgasi! (x = 76..123)
+    YUKLE R0, 76            ; R0 = x
+    YUKLE R3, MENU_FAZ
+    OKU   R3, R3            ; R3 = faz (0..255)
+MENU_DALGA:
+    ; Aci = (x - 76) * 6 + faz
+    KOPYALA R1, R0
+    AZALT   R1, 76
+    YUKLE   R2, 6
+    CARP    R1, R2
+    TOPLA   R1, R3
+    SINUS   R2, R1          ; R2 = -100 .. +100
+    YUKLE   R1, 7
+    BOL     R2, R1          ; R2 = -14 .. +14
+    ARTIR   R2, 31          ; y = 17 .. 45 (sag kutunun tam ortasi!)
+    PIKSEL_YAK R0, R2
+    ; Ikinci paralel faz-kayik dalga
+    ARTIR   R1, 0           ; (R1=7 korundu, yeni aci hesapla)
+    KOPYALA R1, R0
+    AZALT   R1, 76
+    YUKLE   R2, 6
+    CARP    R1, R2
+    TOPLA   R1, R3
+    ARTIR   R1, 64          ; +90 derece kosinus!
+    SINUS   R2, R1
+    YUKLE   R1, 10
+    BOL     R2, R1          ; -10 .. +10
+    ARTIR   R2, 31
+    PIKSEL_YAK R0, R2
+
+    ARTIR   R0, 1
+    KARSILASTIR_S R0, 124
+    ATLA_KUCUK MENU_DALGA
+
+    ; Fazi +3 ilerlet
+    YUKLE R1, MENU_FAZ
+    OKU   R0, R1
+    ARTIR R0, 3
+    YAZ   R0, R1
+
+    EKRAN_GUNCELLE
+    KARE_BEKLE
+
+    ; Klavye secimi oku (1=41, 2=42, 3=43, 4=44)
+    YUKLE R1, 36864
+    OKU   R2, R1
+    ATLA_S R2, MENU_DONGU
+    YUKLE R0, 0
+    YAZ   R0, R1            ; Cekmeceyi temizle
+
+    ESITSE_ATLA R2, 41, SEC_KUP
+    ESITSE_ATLA R2, 42, SEC_YILAN
+    ESITSE_ATLA R2, 43, SEC_TUGLA
+    ESITSE_ATLA R2, 44, SEC_YASAM
+    ATLA MENU_DONGU
+
+SEC_KUP:
+    YUKLE R0, 660
+    YUKLE R1, 40
+    SES_CAL R0, R1
+    ATLA APP_KUP
+
+SEC_YILAN:
+    YUKLE R0, 740
+    YUKLE R1, 40
+    SES_CAL R0, R1
+    ATLA APP_YILAN
+
+SEC_TUGLA:
+    YUKLE R0, 820
+    YUKLE R1, 40
+    SES_CAL R0, R1
+    ATLA APP_TUGLA
+
+SEC_YASAM:
+    YUKLE R0, 920
+    YUKLE R1, 40
+    SES_CAL R0, R1
+    ATLA APP_YASAM
+
+; ======================================================================
+; 2. UYGULAMA [1]: GERCEK ZAMANLI 3D DONEN TEL KAFES KUP (60 FPS!)
+; ======================================================================
+; 8 adet 3D kose -> Y ve X eksenlerinde donus (SINUS + CARP + BOL)
+; -> Perspektif izdusum -> 12 kenar CIZGI_CIZ!
+; ======================================================================
+APP_KUP:
+    YUKLE R1, KUP_AY
+    YUKLE R0, 0
+    YAZ   R0, R1
+    YUKLE R1, KUP_AX
+    YUKLE R0, 24
+    YAZ   R0, R1
+    YUKLE R1, KUP_HY
+    YUKLE R0, 2             ; Varsayilan Y donus hizi (+2)
+    YAZ   R0, R1
+    YUKLE R1, KUP_HX
+    YUKLE R0, 1             ; Varsayilan X donus hizi (+1)
+    YAZ   R0, R1
+
+KUP_DONGU:
+    ; Menu donus / hiz kontrolu
+    YUKLE R1, 36864
+    OKU   R2, R1
+    ATLA_S R2, KUP_TUS_YOK
+    YUKLE R0, 0
+    YAZ   R0, R1
+    ESITSE_ATLA R2, 13, MENU_BASLA  ; M -> Menu
+    ESITSE_ATLA R2, 28, MENU_BASLA  ; Backspace -> Menu
+    ESITSE_ATLA R2, 33, KUP_SOL     ; Sol ok
+    ESITSE_ATLA R2, 34, KUP_SAG     ; Sag ok
+    ESITSE_ATLA R2, 31, KUP_YUK     ; Yukari ok
+    ESITSE_ATLA R2, 32, KUP_ASA     ; Asagi ok
+    ATLA KUP_TUS_YOK
+
+KUP_SOL:
+    YUKLE R1, KUP_HY
+    OKU   R0, R1
+    AZALT R0, 1
+    YAZ   R0, R1
+    ATLA KUP_TUS_YOK
+KUP_SAG:
+    YUKLE R1, KUP_HY
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    ATLA KUP_TUS_YOK
+KUP_YUK:
+    YUKLE R1, KUP_HX
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    ATLA KUP_TUS_YOK
+KUP_ASA:
+    YUKLE R1, KUP_HX
+    OKU   R0, R1
+    AZALT R0, 1
+    YAZ   R0, R1
+
+KUP_TUS_YOK:
+    EKRAN_SIL
+
+    ; Ust bilgi yazisi
+    YUKLE R0, 2
+    YUKLE R1, 1
+    YUKLE R2, TXT_KUP_UST
+    CAGIR YAZI_CIZ
+
+    ; Sin/Cos degerlerini hesapla (Cos = Sin(aci + 64)!)
+    YUKLE R1, KUP_AY
+    OKU   R0, R1
+    SINUS R2, R0
+    YUKLE R3, V_SY
+    YAZ16 R2, R3
+    ARTIR R0, 64
+    SINUS R2, R0
+    YUKLE R3, V_CY
+    YAZ16 R2, R3
+
+    YUKLE R1, KUP_AX
+    OKU   R0, R1
+    SINUS R2, R0
+    YUKLE R3, V_SX
+    YAZ16 R2, R3
+    ARTIR R0, 64
+    SINUS R2, R0
+    YUKLE R3, V_CX
+    YAZ16 R2, R3
+
+    ; 8 koseyi 3D -> 2D izdusume cevir (i = 0..7)
+    YUKLE R0, 0
+    YUKLE R1, V_IDX
+    YAZ   R0, R1
+
+KUP_KOSE_DONGU:
+    YUKLE R1, V_IDX
+    OKU   R0, R1            ; i (0..7)
+    YUKLE R2, 6
+    CARP  R0, R2            ; ofset = i * 6 (her kose 3 x 16-bit = 6 bayt)
+    YUKLE R1, KUP_NOKTA
+    TOPLA R1, R0            ; R1 = &KUP_NOKTA[i]
+
+    ; VX, VY, VZ yukle
+    OKU16 R0, R1
+    YUKLE R2, V_X
+    YAZ16 R0, R2
+    ARTIR R1, 2
+    OKU16 R0, R1
+    YUKLE R2, V_Y
+    YAZ16 R0, R2
+    ARTIR R1, 2
+    OKU16 R0, R1
+    YUKLE R2, V_Z
+    YAZ16 R0, R2
+
+    ; --- Y ekseni donusu: x1 = (x*cy - z*sy)/100, z1 = (x*sy + z*cy)/100 ---
+    YUKLE R1, V_X
+    OKU16 R0, R1            ; x
+    YUKLE R1, V_CY
+    OKU16 R2, R1            ; cy
+    CARP  R0, R2            ; x*cy
+    YUKLE R1, V_Z
+    OKU16 R2, R1            ; z
+    YUKLE R1, V_SY
+    OKU16 R3, R1            ; sy
+    CARP  R2, R3            ; z*sy
+    CIKAR R0, R2            ; x*cy - z*sy
+    YUKLE R3, 100
+    BOL   R0, R3            ; x1
+    YUKLE R1, V_X1
+    YAZ16 R0, R1
+
+    YUKLE R1, V_X
+    OKU16 R0, R1            ; x
+    YUKLE R1, V_SY
+    OKU16 R2, R1            ; sy
+    CARP  R0, R2            ; x*sy
+    YUKLE R1, V_Z
+    OKU16 R2, R1            ; z
+    YUKLE R1, V_CY
+    OKU16 R3, R1            ; cy
+    CARP  R2, R3            ; z*cy
+    TOPLA R0, R2            ; x*sy + z*cy
+    YUKLE R3, 100
+    BOL   R0, R3            ; z1
+    YUKLE R1, V_Z1
+    YAZ16 R0, R1
+
+    ; --- X ekseni donusu: y2 = (y*cx - z1*sx)/100, z2 = (y*sx + z1*cx)/100 ---
+    YUKLE R1, V_Y
+    OKU16 R0, R1            ; y
+    YUKLE R1, V_CX
+    OKU16 R2, R1            ; cx
+    CARP  R0, R2            ; y*cx
+    YUKLE R1, V_Z1
+    OKU16 R2, R1            ; z1
+    YUKLE R1, V_SX
+    OKU16 R3, R1            ; sx
+    CARP  R2, R3            ; z1*sx
+    CIKAR R0, R2            ; y*cx - z1*sx
+    YUKLE R3, 100
+    BOL   R0, R3            ; y2
+    YUKLE R1, V_Y2
+    YAZ16 R0, R1
+
+    YUKLE R1, V_Y
+    OKU16 R0, R1            ; y
+    YUKLE R1, V_SX
+    OKU16 R2, R1            ; sx
+    CARP  R0, R2            ; y*sx
+    YUKLE R1, V_Z1
+    OKU16 R2, R1            ; z1
+    YUKLE R1, V_CX
+    OKU16 R3, R1            ; cx
+    CARP  R2, R3            ; z1*cx
+    TOPLA R0, R2            ; y*sx + z1*cx
+    YUKLE R3, 100
+    BOL   R0, R3            ; z2
+    ARTIR R0, 120           ; payda = z2 + 120 (daima 68..172)
+    YUKLE R1, V_PAYDA
+    YAZ16 R0, R1
+
+    ; --- Perspektif izdusum ---
+    ; sx = 64 + (x1 * 80) / payda
+    YUKLE R1, V_X1
+    OKU16 R0, R1
+    YUKLE R2, 80
+    CARP  R0, R2
+    YUKLE R1, V_PAYDA
+    OKU16 R2, R1
+    BOL   R0, R2
+    ARTIR R0, 64            ; sx
+    YUKLE R1, V_IDX
+    OKU   R3, R1            ; i
+    YUKLE R2, KUP_2D_X
+    TOPLA R2, R3
+    YAZ   R0, R2            ; KUP_2D_X[i] = sx
+
+    ; sy = 35 + (y2 * 44) / payda
+    YUKLE R1, V_Y2
+    OKU16 R0, R1
+    YUKLE R2, 44
+    CARP  R0, R2
+    YUKLE R1, V_PAYDA
+    OKU16 R2, R1
+    BOL   R0, R2
+    ARTIR R0, 35            ; sy
+    YUKLE R1, V_IDX
+    OKU   R3, R1            ; i
+    YUKLE R2, KUP_2D_Y
+    TOPLA R2, R3
+    YAZ   R0, R2            ; KUP_2D_Y[i] = sy
+
+    ; i++ (< 8 ise devam)
+    ARTIR R3, 1
+    YAZ   R3, R1
+    KARSILASTIR_S R3, 8
+    ATLA_KUCUK KUP_KOSE_DONGU
+
+    ; --- 12 kenarin tamamini CIZGI_CIZ ile ciz! ---
+    YUKLE R0, 0
+    YUKLE R1, V_IDX
+    YAZ   R0, R1
+
+KUP_KENAR_DONGU:
+    YUKLE R1, V_IDX
+    OKU   R0, R1            ; k (0..11)
+    SOLA_KAYDIR R0, 1       ; k * 2
+    YUKLE R1, KUP_KENAR
+    TOPLA R1, R0
+    OKU_OFSET R2, R1, 0     ; nokta A
+    OKU_OFSET R3, R1, 1     ; nokta B
+
+    ; (R0, R1) = (2D_X[A], 2D_Y[A]), (R2, R3) = (2D_X[B], 2D_Y[B])
+    YIGINA_AT R3            ; B'yi yigina sakla
+    YUKLE R1, KUP_2D_X
+    TOPLA R1, R2
+    OKU   R0, R1            ; R0 = xA
+    YUKLE R1, KUP_2D_Y
+    TOPLA R1, R2
+    OKU   R1, R1            ; R1 = yA
+    YIGINDAN_AL R3          ; R3 = B
+    YUKLE R2, KUP_2D_X
+    TOPLA R2, R3
+    OKU   R2, R2            ; R2 = xB
+    YIGINA_AT R2            ; xB sakla
+    YUKLE R2, KUP_2D_Y
+    TOPLA R2, R3
+    OKU   R3, R2            ; R3 = yB
+    YIGINDAN_AL R2          ; R2 = xB
+
+    CIZGI_CIZ
+
+    YUKLE R1, V_IDX
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    KARSILASTIR_S R0, 12
+    ATLA_KUCUK KUP_KENAR_DONGU
+
+    ; Acilari donus hizina gore guncelle
+    YUKLE R1, KUP_AY
+    OKU   R0, R1
+    YUKLE R2, KUP_HY
+    OKU   R2, R2
+    TOPLA R0, R2
+    YAZ   R0, R1
+
+    YUKLE R1, KUP_AX
+    OKU   R0, R1
+    YUKLE R2, KUP_HX
+    OKU   R2, R2
+    TOPLA R0, R2
+    YAZ   R0, R1
+
+    EKRAN_GUNCELLE
+    KARE_BEKLE
+    ATLA KUP_DONGU
+
+; ======================================================================
+; 3. UYGULAMA [2]: YILAN OYUNU (SNAKE ARCADE — 30x13 ARENA, 4x4 BLOK)
+; ======================================================================
+APP_YILAN:
+    ; Baslangic yilani: boy=4, (14,6),(13,6),(12,6),(11,6), yon=0 (SAG)
+    YUKLE R1, YIL_BOY
+    YUKLE R0, 4
+    YAZ   R0, R1
+    YUKLE R1, YIL_YON
+    YUKLE R0, 0
+    YAZ   R0, R1
+    YUKLE R1, YIL_SKOR
+    YAZ   R0, R1
+    YUKLE R1, YIL_SAYAC
+    YAZ   R0, R1
+
+    YUKLE R1, YIL_X
+    YUKLE R0, 14
+    YAZ_OFSET R0, R1, 0
+    YUKLE R0, 13
+    YAZ_OFSET R0, R1, 1
+    YUKLE R0, 12
+    YAZ_OFSET R0, R1, 2
+    YUKLE R0, 11
+    YAZ_OFSET R0, R1, 3
+
+    YUKLE R1, YIL_Y
+    YUKLE R0, 6
+    YAZ_OFSET R0, R1, 0
+    YAZ_OFSET R0, R1, 1
+    YAZ_OFSET R0, R1, 2
+    YAZ_OFSET R0, R1, 3
+
+    CAGIR YIL_YEM_URET
+
+YIL_DONGU:
+    ; Klavye oku (M/Sil -> Menu, Oklar veya WASD -> Yon degistir)
+    YUKLE R1, 36864
+    OKU   R2, R1
+    ATLA_S R2, YIL_TUS_SON
+    YUKLE R0, 0
+    YAZ   R0, R1
+
+    ESITSE_ATLA R2, 13, MENU_BASLA  ; M -> Menu
+    ESITSE_ATLA R2, 28, MENU_BASLA  ; Backspace -> Menu
+
+    ; Yon 0=SAG, 1=ASAGI, 2=SOL, 3=YUKARI (180 derece ters donusu engelle!)
+    YUKLE R1, YIL_YON
+    OKU   R3, R1
+
+    ESITSE_ATLA R2, 34, YIL_D_SAG   ; Sag ok
+    ESITSE_ATLA R2, 4,  YIL_D_SAG   ; D
+    ESITSE_ATLA R2, 32, YIL_D_ASA   ; Asagi ok
+    ESITSE_ATLA R2, 19, YIL_D_ASA   ; S
+    ESITSE_ATLA R2, 33, YIL_D_SOL   ; Sol ok
+    ESITSE_ATLA R2, 1,  YIL_D_SOL   ; A
+    ESITSE_ATLA R2, 31, YIL_D_YUK   ; Yukari ok
+    ESITSE_ATLA R2, 23, YIL_D_YUK   ; W
+    ATLA YIL_TUS_SON
+
+YIL_D_SAG:
+    KARSILASTIR_S R3, 2             ; Sola gidiyorsa saga donemez!
+    ?DEGIL YUKLE R0, 0
+    ?DEGIL YAZ   R0, R1
+    ATLA YIL_TUS_SON
+YIL_D_ASA:
+    KARSILASTIR_S R3, 3
+    ?DEGIL YUKLE R0, 1
+    ?DEGIL YAZ   R0, R1
+    ATLA YIL_TUS_SON
+YIL_D_SOL:
+    KARSILASTIR_S R3, 0
+    ?DEGIL YUKLE R0, 2
+    ?DEGIL YAZ   R0, R1
+    ATLA YIL_TUS_SON
+YIL_D_YUK:
+    KARSILASTIR_S R3, 1
+    ?DEGIL YUKLE R0, 3
+    ?DEGIL YAZ   R0, R1
+
+YIL_TUS_SON:
+    ; Her 6 karede bir yilani 1 hucre ilerlet (~10 hamle/sn)
+    YUKLE R1, YIL_SAYAC
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    KARSILASTIR_S R0, 6
+    ATLA_KUCUK YIL_CIZ
+    YUKLE R0, 0
+    YAZ   R0, R1
+
+    ; Yeni bas konumunu hesapla (nx=R0, ny=R2)
+    YUKLE R1, YIL_X
+    OKU   R0, R1            ; bas_x
+    YUKLE R1, YIL_Y
+    OKU   R2, R1            ; bas_y
+    YUKLE R1, YIL_YON
+    OKU   R3, R1
+
+    KARSILASTIR_S R3, 0
+    ?ESIT ARTIR R0, 1       ; SAG
+    KARSILASTIR_S R3, 1
+    ?ESIT ARTIR R2, 1       ; ASAGI
+    KARSILASTIR_S R3, 2
+    ?ESIT AZALT R0, 1       ; SOL (0 - 1 = 65535 >= 30 -> duvar carpmasi!)
+    KARSILASTIR_S R3, 3
+    ?ESIT AZALT R2, 1       ; YUKARI
+
+    ; Duvar carpmasi kontrolu (nx >= 30 veya ny >= 13)
+    KARSILASTIR_S R0, 30
+    ATLA_ESIT  YIL_BITTI
+    ATLA_BUYUK YIL_BITTI
+    KARSILASTIR_S R2, 13
+    ATLA_ESIT  YIL_BITTI
+    ATLA_BUYUK YIL_BITTI
+
+    ; Yeni basi gecici sakla
+    YUKLE R1, V_NX
+    YAZ   R0, R1
+    YUKLE R1, V_NY
+    YAZ   R2, R1
+
+    ; Kendi govdesine carpti mi? (i = 0 .. boy-2)
+    YUKLE R1, YIL_BOY
+    OKU   R3, R1
+    AZALT R3, 1
+YIL_CARP_DONGU:
+    ATLA_S R3, YIL_CARP_YOK
+    AZALT  R3, 1
+    YUKLE  R1, YIL_X
+    TOPLA  R1, R3
+    OKU    R0, R1
+    YUKLE  R1, V_NX
+    OKU    R1, R1
+    KARSILASTIR R0, R1
+    ATLA_DEGIL YIL_CARP_DONGU
+    YUKLE  R1, YIL_Y
+    TOPLA  R1, R3
+    OKU    R0, R1
+    YUKLE  R1, V_NY
+    OKU    R1, R1
+    KARSILASTIR R0, R1
+    ATLA_ESIT YIL_BITTI
+    ATLA YIL_CARP_DONGU
+
+YIL_CARP_YOK:
+    ; Yem yedi mi?
+    YUKLE R1, V_NX
+    OKU   R0, R1
+    YUKLE R1, YIL_YEM_X
+    OKU   R2, R1
+    KARSILASTIR R0, R2
+    ATLA_DEGIL YIL_YEM_YOK
+
+    YUKLE R1, V_NY
+    OKU   R0, R1
+    YUKLE R1, YIL_YEM_Y
+    OKU   R2, R1
+    KARSILASTIR R0, R2
+    ATLA_DEGIL YIL_YEM_YOK
+
+    ; YEM YEDI! Boy +1 (maks 99), Skor +1, ses cal, yeni yem!
+    YUKLE R1, YIL_BOY
+    OKU   R0, R1
+    KARSILASTIR_S R0, 99
+    ?KUCUK ARTIR R0, 1
+    YAZ   R0, R1
+
+    YUKLE R1, YIL_SKOR
+    OKU   R0, R1
+    KARSILASTIR_S R0, 99
+    ?KUCUK ARTIR R0, 1
+    YAZ   R0, R1
+
+    YUKLE R0, 880
+    YUKLE R1, 35
+    SES_CAL R0, R1
+    CAGIR YIL_YEM_URET
+
+YIL_YEM_YOK:
+    ; Govdeyi 1 adim geriye kaydir: i = boy-1'den 1'e -> X[i] = X[i-1], Y[i] = Y[i-1]
+    YUKLE R1, YIL_BOY
+    OKU   R3, R1
+    AZALT R3, 1
+YIL_KAYDIR:
+    ATLA_S R3, YIL_BAS_KOY
+    KOPYALA R2, R3
+    AZALT   R2, 1           ; R2 = i - 1
+
+    YUKLE R1, YIL_X
+    TOPLA R1, R2
+    OKU   R0, R1            ; X[i-1]
+    ARTIR R1, 1
+    YAZ   R0, R1            ; X[i] = X[i-1]
+
+    YUKLE R1, YIL_Y
+    TOPLA R1, R2
+    OKU   R0, R1            ; Y[i-1]
+    ARTIR R1, 1
+    YAZ   R0, R1            ; Y[i] = Y[i-1]
+
+    AZALT R3, 1
+    ATLA YIL_KAYDIR
+
+YIL_BAS_KOY:
+    YUKLE R1, V_NX
+    OKU   R0, R1
+    YUKLE R1, YIL_X
+    YAZ   R0, R1
+    YUKLE R1, V_NY
+    OKU   R0, R1
+    YUKLE R1, YIL_Y
+    YAZ   R0, R1
+
+YIL_CIZ:
+    EKRAN_SIL
+
+    ; Ust HUD + skor
+    YUKLE R0, 4
+    YUKLE R1, 1
+    YUKLE R2, TXT_YIL_HUD
+    CAGIR YAZI_CIZ
+
+    YUKLE R0, 52
+    YUKLE R1, 1
+    YUKLE R2, YIL_SKOR
+    OKU   R2, R2
+    CAGIR SAYI_CIZ
+
+    ; Arena cercevesi: x=3..124 (g=122), y=8..61 (y=54)
+    YUKLE R0, 3
+    YUKLE R1, 8
+    YUKLE R2, 122
+    YUKLE R3, 54
+    KUTU_CIZ
+
+    ; Yemi ciz (ici bos 4x4 kutu — yilandan ayirt edilsin!)
+    YUKLE R1, YIL_YEM_X
+    OKU   R0, R1
+    SOLA_KAYDIR R0, 2
+    ARTIR R0, 4
+    YUKLE R2, YIL_YEM_Y
+    OKU   R1, R2
+    SOLA_KAYDIR R1, 2
+    ARTIR R1, 9
+    YUKLE R2, 4
+    YUKLE R3, 4
+    KUTU_CIZ
+
+    ; Yilanin tum bogumlarini ciz (3x3 dolu kareler!)
+    YUKLE R0, 0
+    YUKLE R1, V_IDX
+    YAZ   R0, R1
+YIL_CIZ_DONGU:
+    YUKLE R1, V_IDX
+    OKU   R2, R1
+    YUKLE R3, YIL_BOY
+    OKU   R3, R3
+    KARSILASTIR R2, R3
+    ATLA_ESIT YIL_CIZ_BITTI
+
+    YUKLE R1, YIL_X
+    TOPLA R1, R2
+    OKU   R0, R1
+    SOLA_KAYDIR R0, 2
+    ARTIR R0, 4             ; px = x*4 + 4
+
+    YUKLE R1, YIL_Y
+    TOPLA R1, R2
+    OKU   R1, R1
+    SOLA_KAYDIR R1, 2
+    ARTIR R1, 9             ; py = y*4 + 9
+
+    YUKLE R2, 3
+    YUKLE R3, 3
+    KUTU_DOLDUR
+
+    YUKLE R1, V_IDX
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    ATLA YIL_CIZ_DONGU
+
+YIL_CIZ_BITTI:
+    EKRAN_GUNCELLE
+    KARE_BEKLE
+    ATLA YIL_DONGU
+
+YIL_BITTI:
+    YUKLE R0, 220
+    YUKLE R1, 140
+    SES_CAL R0, R1
+
+    YUKLE R0, 22
+    YUKLE R1, 22
+    YUKLE R2, 84
+    YUKLE R3, 24
+    KUTU_CIZ
+
+    YUKLE R0, 30
+    YUKLE R1, 27
+    YUKLE R2, TXT_BITTI
+    CAGIR YAZI_CIZ
+
+    YUKLE R0, 62
+    YUKLE R1, 27
+    YUKLE R2, YIL_SKOR
+    OKU   R2, R2
+    CAGIR SAYI_CIZ
+
+    YUKLE R0, 28
+    YUKLE R1, 36
+    YUKLE R2, TXT_TEKRAR
+    CAGIR YAZI_CIZ
+
+    EKRAN_GUNCELLE
+YIL_BITTI_BEKLE:
+    KARE_BEKLE
+    YUKLE R1, 36864
+    OKU   R2, R1
+    ATLA_S R2, YIL_BITTI_BEKLE
+    YUKLE R0, 0
+    YAZ   R0, R1
+    ESITSE_ATLA R2, 27, APP_YILAN   ; SPACE -> Tekrar oyna
+    ESITSE_ATLA R2, 29, APP_YILAN   ; ENTER -> Tekrar oyna
+    ESITSE_ATLA R2, 13, MENU_BASLA  ; M -> Menu
+    ESITSE_ATLA R2, 28, MENU_BASLA  ; Backspace -> Menu
+    ATLA YIL_BITTI_BEKLE
+
+YIL_YEM_URET:
+    RASTGELE R0
+    YUKLE R2, 30
+    MOD   R0, R2
+    YUKLE R1, YIL_YEM_X
+    YAZ   R0, R1
+    RASTGELE R0
+    YUKLE R2, 13
+    MOD   R0, R2
+    YUKLE R1, YIL_YEM_Y
+    YAZ   R0, R1
+    DON
+
+; ======================================================================
+; 4. UYGULAMA [3]: TUGLA KIRMA (BREAKOUT — GERCEK ZAMANLI FIZIK!)
+; ======================================================================
+APP_TUGLA:
+    ; 24 tuglayi 1 (canli) ile doldur — TEK DMA KOMUTU (BLOK_DOLDUR)!
+    YUKLE R0, TUG_DIZI
+    YUKLE R1, 1
+    YUKLE R2, 24
+    BLOK_DOLDUR
+
+    YUKLE R1, TUG_RAKET
+    YUKLE R0, 53
+    YAZ   R0, R1
+    YUKLE R1, TUG_TX
+    YUKLE R0, 64
+    YAZ   R0, R1
+    YUKLE R1, TUG_TY
+    YUKLE R0, 46
+    YAZ   R0, R1
+    YUKLE R1, TUG_VX
+    YUKLE R0, 1
+    YAZ16 R0, R1
+    YUKLE R1, TUG_VY
+    YUKLE R0, -1
+    YAZ16 R0, R1
+    YUKLE R1, TUG_SKOR
+    YUKLE R0, 0
+    YAZ   R0, R1
+
+TUG_DONGU:
+    ; Menu cikis kontrolu
+    YUKLE R1, 36864
+    OKU   R2, R1
+    ATLA_S R2, TUG_RAKET_KONTROL
+    YUKLE R0, 0
+    YAZ   R0, R1
+    ESITSE_ATLA R2, 13, MENU_BASLA
+    ESITSE_ATLA R2, 28, MENU_BASLA
+
+TUG_RAKET_KONTROL:
+    ; Anlik basili tus okuma (TUS_DURUMU!) -> Akici 60 FPS raket hareketi!
+    YUKLE R1, TUG_RAKET
+    OKU   R2, R1
+
+    TUS_DURUMU R0, 33       ; SOL ok basili mi?
+    ATLA_SD R0, TUG_SOLA
+    TUS_DURUMU R0, 1        ; A basili mi?
+    ATLA_S  R0, TUG_SAG_BAK
+TUG_SOLA:
+    KARSILASTIR_S R2, 3
+    ?DEGIL AZALT R2, 2
+    KARSILASTIR_S R2, 3
+    ?KUCUK YUKLE R2, 3
+
+TUG_SAG_BAK:
+    TUS_DURUMU R0, 34       ; SAG ok basili mi?
+    ATLA_SD R0, TUG_SAGA
+    TUS_DURUMU R0, 4        ; D basili mi?
+    ATLA_S  R0, TUG_RAKET_KAYDET
+TUG_SAGA:
+    KARSILASTIR_S R2, 102
+    ?KUCUK ARTIR R2, 2
+TUG_RAKET_KAYDET:
+    YAZ   R2, R1
+
+    ; Topu hareket ettir: tx += vx, ty += vy
+    YUKLE R1, TUG_TX
+    OKU   R0, R1
+    YUKLE R2, TUG_VX
+    OKU16 R2, R2
+    TOPLA R0, R2
+    YAZ   R0, R1            ; R0 = yeni tx
+
+    ; Sol/sag duvar sekmesi (tx <= 2 veya tx >= 124)
+    KARSILASTIR_S R0, 3
+    ATLA_KUCUK TUG_X_SEK
+    KARSILASTIR_S R0, 124
+    ATLA_KUCUK TUG_Y_HAREKET
+TUG_X_SEK:
+    YUKLE R1, TUG_VX
+    OKU16 R2, R1
+    NEGATIF R2
+    YAZ16 R2, R1
+    YUKLE R0, 500
+    YUKLE R1, 15
+    SES_CAL R0, R1
+
+TUG_Y_HAREKET:
+    YUKLE R1, TUG_TY
+    OKU   R0, R1
+    YUKLE R2, TUG_VY
+    OKU16 R2, R2
+    TOPLA R0, R2
+    YAZ   R0, R1            ; R0 = yeni ty
+
+    ; Ust duvar sekmesi (ty <= 9)
+    KARSILASTIR_S R0, 10
+    ATLA_BUYUK TUG_RAKET_CARP
+    YUKLE R1, TUG_VY
+    YUKLE R2, 1
+    YAZ16 R2, R1
+    YUKLE R0, 520
+    YUKLE R1, 15
+    SES_CAL R0, R1
+
+TUG_RAKET_CARP:
+    ; Top rakete carpti mi? (ty == 56 veya 57, tx in [raket-1 .. raket+22])
+    YUKLE R1, TUG_TY
+    OKU   R0, R1
+    KARSILASTIR_S R0, 56
+    ATLA_KUCUK TUG_TUGLA_KONTROL
+    KARSILASTIR_S R0, 59
+    ATLA_BUYUK TUG_ALTTAN_DUSTU
+
+    YUKLE R1, TUG_TX
+    OKU   R0, R1
+    YUKLE R1, TUG_RAKET
+    OKU   R2, R1            ; raket_x
+    KARSILASTIR R0, R2
+    ATLA_KUCUK TUG_TUGLA_KONTROL
+    ARTIR R2, 22
+    KARSILASTIR R0, R2
+    ATLA_BUYUK TUG_TUGLA_KONTROL
+
+    ; Raketten sekti! vy = -1
+    YUKLE R1, TUG_VY
+    YUKLE R2, -1
+    YAZ16 R2, R1
+    YUKLE R0, 660
+    YUKLE R1, 20
+    SES_CAL R0, R1
+    ATLA TUG_TUGLA_KONTROL
+
+TUG_ALTTAN_DUSTU:
+    KARSILASTIR_S R0, 62
+    ATLA_KUCUK TUG_TUGLA_KONTROL
+    ATLA TUG_BITTI
+
+TUG_TUGLA_KONTROL:
+    ; 24 tugla ile carpisma testi (i = 0..23)
+    YUKLE R0, 0
+    YUKLE R1, V_IDX
+    YAZ   R0, R1
+TUG_CARP_DONGU:
+    YUKLE R1, V_IDX
+    OKU   R3, R1            ; i
+    KARSILASTIR_S R3, 24
+    ATLA_ESIT TUG_CIZ
+
+    YUKLE R1, TUG_DIZI
+    TOPLA R1, R3
+    OKU   R0, R1
+    ATLA_S R0, TUG_CARP_SONRAKI ; Zaten kirik
+
+    ; row = i / 8, col = i % 8 -> bx = col*15 + 4, by = row*6 + 11
+    KOPYALA R0, R3
+    SAGA_KAYDIR R0, 3       ; row = i >> 3
+    YUKLE R2, 6
+    CARP  R0, R2
+    ARTIR R0, 11            ; by
+    YUKLE R1, TUG_TY
+    OKU   R2, R1            ; ty
+    KARSILASTIR R2, R0
+    ATLA_KUCUK TUG_CARP_SONRAKI
+    ARTIR R0, 4             ; by + 4
+    KARSILASTIR R2, R0
+    ATLA_BUYUK TUG_CARP_SONRAKI
+
+    KOPYALA R0, R3
+    YUKLE R2, 7
+    VE    R0, R2            ; col = i & 7
+    YUKLE R2, 15
+    CARP  R0, R2
+    ARTIR R0, 5             ; bx (tam ortali!)
+    YUKLE R1, TUG_TX
+    OKU   R2, R1            ; tx
+    KARSILASTIR R2, R0
+    ATLA_KUCUK TUG_CARP_SONRAKI
+    ARTIR R0, 14            ; bx + 14
+    KARSILASTIR R2, R0
+    ATLA_BUYUK TUG_CARP_SONRAKI
+
+    ; TUGLA KIRILDI!
+    YUKLE R1, TUG_DIZI
+    TOPLA R1, R3
+    YUKLE R0, 0
+    YAZ   R0, R1
+
+    YUKLE R1, TUG_VY
+    OKU16 R2, R1
+    NEGATIF R2
+    YAZ16 R2, R1
+
+    YUKLE R1, TUG_SKOR
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+
+    YUKLE R0, 900
+    YUKLE R1, 25
+    SES_CAL R0, R1
+
+    YUKLE R1, TUG_SKOR
+    OKU   R0, R1
+    KARSILASTIR_S R0, 24
+    ATLA_ESIT TUG_KAZANDIN
+    ATLA TUG_CIZ
+
+TUG_CARP_SONRAKI:
+    YUKLE R1, V_IDX
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    ATLA TUG_CARP_DONGU
+
+TUG_CIZ:
+    EKRAN_SIL
+
+    ; Ust HUD + Skor
+    YUKLE R0, 4
+    YUKLE R1, 1
+    YUKLE R2, TXT_TUG_HUD
+    CAGIR YAZI_CIZ
+
+    YUKLE R0, 52
+    YUKLE R1, 1
+    YUKLE R2, TUG_SKOR
+    OKU   R2, R2
+    CAGIR SAYI_CIZ
+
+    ; Duvarlar (ust, sol, sag)
+    YUKLE R0, 1
+    YUKLE R1, 8
+    YUKLE R2, 126
+    YUKLE R3, 8
+    CIZGI_CIZ
+    YUKLE R0, 1
+    YUKLE R1, 8
+    YUKLE R2, 1
+    YUKLE R3, 63
+    CIZGI_CIZ
+    YUKLE R0, 126
+    YUKLE R1, 8
+    YUKLE R2, 126
+    YUKLE R3, 63
+    CIZGI_CIZ
+
+    ; Canli tuglalari ciz (0..23)
+    YUKLE R0, 0
+    YUKLE R1, V_IDX
+    YAZ   R0, R1
+TUG_CIZ_DONGU:
+    YUKLE R1, V_IDX
+    OKU   R3, R1
+    KARSILASTIR_S R3, 24
+    ATLA_ESIT TUG_CIZ_RAKET
+
+    YUKLE R1, TUG_DIZI
+    TOPLA R1, R3
+    OKU   R0, R1
+    ATLA_S R0, TUG_CIZ_SONRAKI
+
+    KOPYALA R0, R3
+    YUKLE R2, 7
+    VE    R0, R2            ; col
+    YUKLE R2, 15
+    CARP  R0, R2
+    ARTIR R0, 5             ; bx (tam ortali!)
+
+    KOPYALA R1, R3
+    SAGA_KAYDIR R1, 3       ; row
+    YUKLE R2, 6
+    CARP  R1, R2
+    ARTIR R1, 11            ; by
+
+    YUKLE R2, 13
+    YUKLE R3, 4
+    KUTU_DOLDUR
+
+TUG_CIZ_SONRAKI:
+    YUKLE R1, V_IDX
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    ATLA TUG_CIZ_DONGU
+
+TUG_CIZ_RAKET:
+    ; Raketi ciz (22x3)
+    YUKLE R1, TUG_RAKET
+    OKU   R0, R1
+    YUKLE R1, 58
+    YUKLE R2, 22
+    YUKLE R3, 3
+    KUTU_DOLDUR
+
+    ; Topu ciz (2x2)
+    YUKLE R1, TUG_TX
+    OKU   R0, R1
+    YUKLE R1, TUG_TY
+    OKU   R1, R1
+    YUKLE R2, 2
+    YUKLE R3, 2
+    KUTU_DOLDUR
+
+    EKRAN_GUNCELLE
+    KARE_BEKLE
+    ATLA TUG_DONGU
+
+TUG_KAZANDIN:
+    YUKLE R0, 1046
+    YUKLE R1, 120
+    SES_CAL R0, R1
+    YUKLE R0, 26
+    YUKLE R1, 30
+    YUKLE R2, TXT_KAZANDIN
+    CAGIR YAZI_CIZ
+    EKRAN_GUNCELLE
+    ATLA TUG_SON_BEKLE
+
+TUG_BITTI:
+    YUKLE R0, 200
+    YUKLE R1, 140
+    SES_CAL R0, R1
+    YUKLE R0, 28
+    YUKLE R1, 32
+    YUKLE R2, TXT_BITTI
+    CAGIR YAZI_CIZ
+    YUKLE R0, 60
+    YUKLE R1, 32
+    YUKLE R2, TUG_SKOR
+    OKU   R2, R2
+    CAGIR SAYI_CIZ
+    YUKLE R0, 26
+    YUKLE R1, 41
+    YUKLE R2, TXT_TEKRAR
+    CAGIR YAZI_CIZ
+    EKRAN_GUNCELLE
+
+TUG_SON_BEKLE:
+    KARE_BEKLE
+    YUKLE R1, 36864
+    OKU   R2, R1
+    ATLA_S R2, TUG_SON_BEKLE
+    YUKLE R0, 0
+    YAZ   R0, R1
+    ESITSE_ATLA R2, 27, APP_TUGLA
+    ESITSE_ATLA R2, 29, APP_TUGLA
+    ESITSE_ATLA R2, 13, MENU_BASLA
+    ESITSE_ATLA R2, 28, MENU_BASLA
+    ATLA TUG_SON_BEKLE
+
+; ======================================================================
+; 5. UYGULAMA [4]: CONWAY'IN YASAM OYUNU (32x16 YAPAY HAYAT — DMA!)
+; ======================================================================
+APP_YASAM:
+    CAGIR YAS_TOHUM_AT
+    YUKLE R1, YAS_SAYAC
+    YUKLE R0, 0
+    YAZ   R0, R1
+
+YAS_DONGU:
+    ; Klavye (M/Sil -> Menu, SPACE -> Rastgele yeni evren!)
+    YUKLE R1, 36864
+    OKU   R2, R1
+    ATLA_S R2, YAS_DEVAM
+    YUKLE R0, 0
+    YAZ   R0, R1
+    ESITSE_ATLA R2, 13, MENU_BASLA
+    ESITSE_ATLA R2, 28, MENU_BASLA
+    ESITSE_ATLA R2, 27, YAS_YENILE
+    ATLA YAS_DEVAM
+
+YAS_YENILE:
+    CAGIR YAS_TOHUM_AT
+
+YAS_DEVAM:
+    ; Ekrani ciz: 32x16 hucre, her biri 3x3 dolu kare (y_ofset = 8 -> y = 8..63? 14*4=56!)
+    ; Ustte 8px baslik birakip 32x14 (448 hucre) ciziyoruz: 14 * 4 = 56 -> y=8..63 tam sigar!
+    EKRAN_SIL
+
+    YUKLE R0, 2
+    YUKLE R1, 1
+    YUKLE R2, TXT_YAS_HUD
+    CAGIR YAZI_CIZ
+
+    YUKLE R0, 0
+    YUKLE R1, V_IDX
+    YAZ16 R0, R1
+YAS_CIZ_DONGU:
+    YUKLE R1, V_IDX
+    OKU16 R3, R1            ; i = 0..447
+    YUKLE R2, 448
+    KARSILASTIR R3, R2
+    ATLA_ESIT YAS_CIZ_BITTI
+
+    YUKLE R1, YAS_A
+    TOPLA R1, R3
+    OKU   R0, R1
+    ATLA_S R0, YAS_CIZ_SONRAKI
+
+    KOPYALA R0, R3
+    YUKLE R2, 31
+    VE    R0, R2            ; x = i & 31
+    SOLA_KAYDIR R0, 2       ; px = x * 4
+
+    KOPYALA R1, R3
+    SAGA_KAYDIR R1, 5       ; y = i >> 5 (0..13)
+    SOLA_KAYDIR R1, 2
+    ARTIR R1, 8             ; py = y * 4 + 8
+
+    YUKLE R2, 3
+    YUKLE R3, 3
+    KUTU_DOLDUR
+
+YAS_CIZ_SONRAKI:
+    YUKLE R1, V_IDX
+    OKU16 R0, R1
+    ARTIR R0, 1
+    YAZ16 R0, R1
+    ATLA YAS_CIZ_DONGU
+
+YAS_CIZ_BITTI:
+    EKRAN_GUNCELLE
+    KARE_BEKLE
+
+    ; Her 5 karede bir yeni nesil hesapla (~12 nesil/sn)
+    YUKLE R1, YAS_SAYAC
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    KARSILASTIR_S R0, 5
+    ATLA_KUCUK YAS_DONGU
+    YUKLE R0, 0
+    YAZ   R0, R1
+
+    ; --- YENI NESIL HESAPLA (YAS_A -> YAS_B, 32x14 = 448 hucre) ---
+    YUKLE R0, 0
+    YUKLE R1, V_IDX
+    YAZ16 R0, R1
+YAS_NESIL_DONGU:
+    YUKLE R1, V_IDX
+    OKU16 R0, R1            ; i = 0..447
+    YUKLE R2, 448
+    KARSILASTIR R0, R2
+    ATLA_ESIT YAS_NESIL_KOPYALA
+
+    ; x = i & 31, y = i >> 5
+    KOPYALA R2, R0
+    YUKLE R3, 31
+    VE    R2, R3            ; R2 = x
+    KOPYALA R3, R0
+    SAGA_KAYDIR R3, 5       ; R3 = y
+
+    ; x_sol = (x + 31) & 31, x_sag = (x + 1) & 31
+    KOPYALA R0, R2
+    ARTIR R0, 31
+    YUKLE R1, 31
+    VE    R0, R1
+    YUKLE R1, V_XL
+    YAZ   R0, R1
+
+    KOPYALA R0, R2
+    ARTIR R0, 1
+    YUKLE R1, 31
+    VE    R0, R1
+    YUKLE R1, V_XR
+    YAZ   R0, R1
+
+    ; y_ust = (y == 0 ? 13 : y - 1), y_alt = (y == 13 ? 0 : y + 1)
+    KOPYALA R0, R3
+    KARSILASTIR_S R0, 0
+    ?ESIT  YUKLE R0, 13
+    ?DEGIL AZALT R0, 1
+    SOLA_KAYDIR R0, 5       ; y_ust * 32
+    YUKLE R1, V_YU
+    YAZ16 R0, R1
+
+    KOPYALA R0, R3
+    KARSILASTIR_S R0, 13
+    ?ESIT  YUKLE R0, 0
+    ?DEGIL ARTIR R0, 1
+    SOLA_KAYDIR R0, 5       ; y_alt * 32
+    YUKLE R1, V_YA
+    YAZ16 R0, R1
+
+    SOLA_KAYDIR R3, 5       ; y_orta * 32
+    YUKLE R1, V_YM
+    YAZ16 R3, R1
+    YUKLE R1, V_XM
+    YAZ   R2, R1
+
+    ; 8 komsuyu topla -> R3 = komsu sayisi!
+    YUKLE R3, 0
+
+    ; Ust 3 komsu
+    YUKLE R1, V_YU
+    OKU16 R2, R1
+    YUKLE R1, YAS_A
+    TOPLA R2, R1            ; R2 = &YAS_A[y_ust * 32]
+    YUKLE R1, V_XL
+    OKU   R0, R1
+    TOPLA3 R1, R2, R0
+    OKU   R0, R1
+    TOPLA R3, R0
+    YUKLE R1, V_XM
+    OKU   R0, R1
+    TOPLA3 R1, R2, R0
+    OKU   R0, R1
+    TOPLA R3, R0
+    YUKLE R1, V_XR
+    OKU   R0, R1
+    TOPLA3 R1, R2, R0
+    OKU   R0, R1
+    TOPLA R3, R0
+
+    ; Orta 2 komsu (sol ve sag)
+    YUKLE R1, V_YM
+    OKU16 R2, R1
+    YUKLE R1, YAS_A
+    TOPLA R2, R1
+    YUKLE R1, V_XL
+    OKU   R0, R1
+    TOPLA3 R1, R2, R0
+    OKU   R0, R1
+    TOPLA R3, R0
+    YUKLE R1, V_XR
+    OKU   R0, R1
+    TOPLA3 R1, R2, R0
+    OKU   R0, R1
+    TOPLA R3, R0
+
+    ; Alt 3 komsu
+    YUKLE R1, V_YA
+    OKU16 R2, R1
+    YUKLE R1, YAS_A
+    TOPLA R2, R1
+    YUKLE R1, V_XL
+    OKU   R0, R1
+    TOPLA3 R1, R2, R0
+    OKU   R0, R1
+    TOPLA R3, R0
+    YUKLE R1, V_XM
+    OKU   R0, R1
+    TOPLA3 R1, R2, R0
+    OKU   R0, R1
+    TOPLA R3, R0
+    YUKLE R1, V_XR
+    OKU   R0, R1
+    TOPLA3 R1, R2, R0
+    OKU   R0, R1
+    TOPLA R3, R0
+
+    ; Conway Kurali: komsu==3 -> 1 | (canli VE komsu==2) -> 1 | aksi -> 0
+    YUKLE R1, V_IDX
+    OKU16 R2, R1
+    YUKLE R1, YAS_A
+    TOPLA R1, R2
+    OKU   R1, R1            ; R1 = mevcut canli mi (0/1)
+    YUKLE R0, 0             ; yeni durum = 0
+
+    KARSILASTIR_S R3, 3
+    ?ESIT YUKLE R0, 1       ; 3 komsu -> dogar veya yasar!
+
+    KARSILASTIR_S R3, 2
+    ?ESIT KOPYALA R0, R1    ; 2 komsu -> canliysa yasamaya devam!
+
+    YUKLE R1, YAS_B
+    TOPLA R1, R2
+    YAZ   R0, R1
+
+    YUKLE R1, V_IDX
+    OKU16 R0, R1
+    ARTIR R0, 1
+    YAZ16 R0, R1
+    ATLA YAS_NESIL_DONGU
+
+YAS_NESIL_KOPYALA:
+    ; TEK DMA KOMUTUYLA 448 BAYT YAS_B -> YAS_A KOPYALA!
+    YUKLE R0, YAS_A
+    YUKLE R1, YAS_B
+    YUKLE R2, 448
+    BLOK_KOPYALA
+    ATLA YAS_DONGU
+
+; Rastgele canli evren tohumu (~%33 canli hucre)
+YAS_TOHUM_AT:
+    YUKLE R2, 0
+YAS_TOHUM_DONGU:
+    YUKLE R3, 448
+    KARSILASTIR R2, R3
+    ATLA_ESIT YAS_TOHUM_SON
+    RASTGELE R0
+    YUKLE R1, 3
+    MOD   R0, R1            ; 0, 1 veya 2
+    KARSILASTIR_S R0, 0
+    ?ESIT  YUKLE R0, 1
+    ?DEGIL YUKLE R0, 0
+    YUKLE R1, YAS_A
+    TOPLA R1, R2
+    YAZ   R0, R1
+    ARTIR R2, 1
+    ATLA YAS_TOHUM_DONGU
+YAS_TOHUM_SON:
+    DON
+
+; ======================================================================
+; ORTAK KUTUPHANE: 3x5 KOMPAKT PIKSEL FONTU (YAZI_CIZ & SAYI_CIZ)
+; ======================================================================
+; YAZI_CIZ: R0 = x, R1 = y, R2 = METIN adresi (0 ile biten SIFIR-KOD)
+YAZI_CIZ:
+    YUKLE R3, TXT_X
+    YAZ   R0, R3
+    YUKLE R3, TXT_Y
+    YAZ   R1, R3
+    YUKLE R3, TXT_PTR
+    YAZ16 R2, R3
+
+YAZI_DONGU:
+    YUKLE R1, TXT_PTR
+    OKU16 R2, R1
+    OKU   R0, R2            ; siradaki SIFIR-KOD karakteri
+    ATLA_S R0, YAZI_SON     ; 0 -> metin bitti!
+
+    ARTIR R2, 1
+    YAZ16 R2, R1            ; TXT_PTR++
+
+    CAGIR KARAKTER_CIZ      ; R0 = kod
+
+    YUKLE R1, TXT_X
+    OKU   R0, R1
+    ARTIR R0, 4             ; 3px harf + 1px bosluk = 4px
+    YAZ   R0, R1
+    ATLA YAZI_DONGU
+
+YAZI_SON:
+    DON
+
+; SAYI_CIZ: R0 = x, R1 = y, R2 = 0..99 arasi sayi
+SAYI_CIZ:
+    YUKLE R3, TXT_X
+    YAZ   R0, R3
+    YUKLE R3, TXT_Y
+    YAZ   R1, R3
+    YIGINA_AT R2            ; sayiyi sakla
+
+    ; Onlar basamagi = sayi / 10
+    KOPYALA R0, R2
+    YUKLE R3, 10
+    BOL   R0, R3
+    ARTIR R0, 40            ; SIFIR-KOD '0' = 40
+    CAGIR KARAKTER_CIZ
+
+    YUKLE R1, TXT_X
+    OKU   R0, R1
+    ARTIR R0, 4
+    YAZ   R0, R1
+
+    ; Birler basamagi = sayi % 10
+    YIGINDAN_AL R0
+    YUKLE R3, 10
+    MOD   R0, R3
+    ARTIR R0, 40
+    CAGIR KARAKTER_CIZ
+    DON
+
+; KARAKTER_CIZ: R0 = SIFIR-KOD (0..49) -> (TXT_X, TXT_Y)'ye 3x5 piksel cizer
+KARAKTER_CIZ:
+    KARSILASTIR_S R0, 50
+    ?KUCUK ATLA KAR_OK
+    DON
+KAR_OK:
+    SOLA_KAYDIR R0, 1       ; kod * 2 (her harf 1 adet 16-bit KELIME!)
+    YUKLE R1, FONT_3X5
+    TOPLA R1, R0
+    OKU16 R2, R1            ; R2 = 15-bit harf maskesi!
+    YUKLE R1, TXT_MASK
+    YAZ16 R2, R1
+
+    YUKLE R3, 14            ; bit 14'ten 0'a kadar 15 piksel
+    YUKLE R0, 0
+    YUKLE R1, TXT_ROW
+    YAZ   R0, R1
+KAR_ROW:
+    YUKLE R0, 0
+    YUKLE R1, TXT_COL
+    YAZ   R0, R1
+KAR_COL:
+    YUKLE R1, TXT_MASK
+    OKU16 R2, R1
+    BIT_TEST R2, R3         ; bit aciksa Z=0 -> ?DEGIL calisir!
+    ATLA_ESIT KAR_BOS_PX
+
+    YUKLE R1, TXT_X
+    OKU   R0, R1
+    YUKLE R1, TXT_COL
+    OKU   R2, R1
+    TOPLA R0, R2            ; px = TXT_X + col
+
+    YUKLE R1, TXT_Y
+    OKU   R1, R1
+    YUKLE R2, TXT_ROW
+    OKU   R2, R2
+    TOPLA R1, R2            ; py = TXT_Y + row
+
+    PIKSEL_YAK R0, R1
+
+KAR_BOS_PX:
+    AZALT R3, 1             ; sonraki bit
+    YUKLE R1, TXT_COL
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    KARSILASTIR_S R0, 3
+    ATLA_KUCUK KAR_COL
+
+    YUKLE R1, TXT_ROW
+    OKU   R0, R1
+    ARTIR R0, 1
+    YAZ   R0, R1
+    KARSILASTIR_S R0, 5
+    ATLA_KUCUK KAR_ROW
+    DON
+
+; ======================================================================
+; METINLER, 3D KUP GEOMETRISI, FONT TABLOSU VE DEGISKENLER
+; ======================================================================
+TXT_BASLIK:   METIN "SIFIR-OS 1.0 - 64 KOMUT"
+TXT_M1:       METIN "1: 3D KUP"
+TXT_M2:       METIN "2: YILAN"
+TXT_M3:       METIN "3: TUGLA"
+TXT_M4:       METIN "4: YASAM"
+TXT_ALT:      METIN "TUS 1-4 SEC  -  M: MENU"
+TXT_KUP_UST:  METIN "3D KUP  OK:HIZ  M:MENU"
+TXT_YIL_HUD:  METIN "YILAN  SKOR:    M:MENU"
+TXT_TUG_HUD:  METIN "TUGLA  SKOR:    M:MENU"
+TXT_YAS_HUD:  METIN "YASAM  SPACE:YENI  M:MENU"
+TXT_BITTI:    METIN "BITTI!"
+TXT_KAZANDIN: METIN "KAZANDIN!"
+TXT_TEKRAR:   METIN "SPACE:TEKRAR"
+
+; 8 adet 3D kup kosesi (x, y, z) — her biri 16-bit isaretli
+KUP_NOKTA:
+    KELIME -30, -30, -30    ; 0
+    KELIME  30, -30, -30    ; 1
+    KELIME  30,  30, -30    ; 2
+    KELIME -30,  30, -30    ; 3
+    KELIME -30, -30,  30    ; 4
+    KELIME  30, -30,  30    ; 5
+    KELIME  30,  30,  30    ; 6
+    KELIME -30,  30,  30    ; 7
+
+; 12 kup kenari (baslangic kose, bitis kose)
+KUP_KENAR:
+    BAYT 0, 1,  1, 2,  2, 3,  3, 0
+    BAYT 4, 5,  5, 6,  6, 7,  7, 4
+    BAYT 0, 4,  1, 5,  2, 6,  3, 7
+
+; 50 karakterlik 3x5 Piksel Font Tablosu (SIFIR-KOD 0..49 -> 100 bayt!)
+FONT_3X5:
+    KELIME 0b000_000_000_000_000  ; 0: yok
+    KELIME 0b010_101_111_101_101  ; 1: A
+    KELIME 0b110_101_110_101_110  ; 2: B
+    KELIME 0b011_100_100_100_011  ; 3: C
+    KELIME 0b110_101_101_101_110  ; 4: D
+    KELIME 0b111_100_110_100_111  ; 5: E
+    KELIME 0b111_100_110_100_100  ; 6: F
+    KELIME 0b011_100_101_101_011  ; 7: G
+    KELIME 0b101_101_111_101_101  ; 8: H
+    KELIME 0b111_010_010_010_111  ; 9: I
+    KELIME 0b001_001_001_101_010  ; 10: J
+    KELIME 0b101_101_110_101_101  ; 11: K
+    KELIME 0b100_100_100_100_111  ; 12: L
+    KELIME 0b101_111_111_101_101  ; 13: M
+    KELIME 0b110_101_101_101_101  ; 14: N
+    KELIME 0b010_101_101_101_010  ; 15: O
+    KELIME 0b110_101_110_100_100  ; 16: P
+    KELIME 0b010_101_101_111_011  ; 17: Q
+    KELIME 0b110_101_110_101_101  ; 18: R
+    KELIME 0b011_100_010_001_110  ; 19: S
+    KELIME 0b111_010_010_010_010  ; 20: T
+    KELIME 0b101_101_101_101_111  ; 21: U
+    KELIME 0b101_101_101_101_010  ; 22: V
+    KELIME 0b101_101_111_111_101  ; 23: W
+    KELIME 0b101_101_010_101_101  ; 24: X
+    KELIME 0b101_101_010_010_010  ; 25: Y
+    KELIME 0b111_001_010_100_111  ; 26: Z
+    KELIME 0b000_000_000_000_000  ; 27: BOSLUK
+    KELIME 0b000_000_000_000_000  ; 28: SIL
+    KELIME 0b000_000_000_000_000  ; 29: ENTER
+    KELIME 0b010_010_010_000_010  ; 30: !
+    KELIME 0b000_000_000_000_000  ; 31
+    KELIME 0b000_000_000_000_000  ; 32
+    KELIME 0b000_000_000_000_000  ; 33
+    KELIME 0b000_000_000_000_000  ; 34
+    KELIME 0b000_000_111_000_000  ; 35: -
+    KELIME 0b000_010_000_010_000  ; 36: :
+    KELIME 0b000_000_000_000_010  ; 37: .
+    KELIME 0b000_000_000_000_000  ; 38
+    KELIME 0b000_000_000_000_000  ; 39
+    KELIME 0b111_101_101_101_111  ; 40: 0
+    KELIME 0b010_110_010_010_111  ; 41: 1
+    KELIME 0b111_001_111_100_111  ; 42: 2
+    KELIME 0b111_001_111_001_111  ; 43: 3
+    KELIME 0b101_101_111_001_001  ; 44: 4
+    KELIME 0b111_100_111_001_111  ; 45: 5
+    KELIME 0b111_100_111_101_111  ; 46: 6
+    KELIME 0b111_001_001_010_010  ; 47: 7
+    KELIME 0b111_101_111_101_111  ; 48: 8
+    KELIME 0b111_101_111_001_111  ; 49: 9
+
+; --- RAM DEGISKENLERI VE TAMPONLARI ---
+MENU_FAZ:   BAYT 0
+TXT_X:      BAYT 0
+TXT_Y:      BAYT 0
+TXT_ROW:    BAYT 0
+TXT_COL:    BAYT 0
+TXT_PTR:    KELIME 0
+TXT_MASK:   KELIME 0
+
+; 3D Kup degiskenleri
+KUP_AY:     BAYT 0
+KUP_AX:     BAYT 0
+KUP_HY:     BAYT 2
+KUP_HX:     BAYT 1
+V_IDX:      KELIME 0
+V_SY:       KELIME 0
+V_CY:       KELIME 0
+V_SX:       KELIME 0
+V_CX:       KELIME 0
+V_X:        KELIME 0
+V_Y:        KELIME 0
+V_Z:        KELIME 0
+V_X1:       KELIME 0
+V_Z1:       KELIME 0
+V_Y2:       KELIME 0
+V_PAYDA:    KELIME 0
+KUP_2D_X:   BOSLUK 8
+KUP_2D_Y:   BOSLUK 8
+
+; Yilan degiskenleri
+YIL_BOY:    BAYT 4
+YIL_YON:    BAYT 0
+YIL_SKOR:   BAYT 0
+YIL_SAYAC:  BAYT 0
+YIL_YEM_X:  BAYT 20
+YIL_YEM_Y:  BAYT 6
+V_NX:       BAYT 0
+V_NY:       BAYT 0
+YIL_X:      BOSLUK 100
+YIL_Y:      BOSLUK 100
+
+; Tugla Kirma degiskenleri
+TUG_RAKET:  BAYT 53
+TUG_TX:     BAYT 64
+TUG_TY:     BAYT 46
+TUG_VX:     KELIME 1
+TUG_VY:     KELIME -1
+TUG_SKOR:   BAYT 0
+TUG_DIZI:   BOSLUK 24
+
+; Yasam Oyunu degiskenleri & cift hucre tamponu (2 x 448 = 896 bayt)
+YAS_SAYAC:  BAYT 0
+V_XL:       BAYT 0
+V_XM:       BAYT 0
+V_XR:       BAYT 0
+V_YU:       KELIME 0
+V_YM:       KELIME 0
+V_YA:       KELIME 0
+YAS_A:      BOSLUK 448
+YAS_B:      BOSLUK 448

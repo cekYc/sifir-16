@@ -1,0 +1,655 @@
+# BIR-DERLEYICI v2.0 (STAGE 2) — `.bir` Diliyle Yazilmis Kendi Kendini Derleyen Derleyici
+# Gen 1: bir_derleyici_v1.sifir -> bir_derleyici.bir => B1
+# Gen 2: B1 -> bir_derleyici.bir => B2  |  Gen 3: B2 -> bir_derleyici.bir => B3  |  B1 == B2 == B3!
+
+sabit VERI_BAS=0x3700 sabit KOD_MAKS=0x3700 sabit CIKTI_BAS=0x4900 sabit KAYNAK_BAS=0x9100
+sabit POSTA_BOYUT=0x8F00 sabit POSTA_HATA=0x8F02 sabit POSTA_SATIR=0x8F04 sabit POSTA_SEM_SAY=0x8F06 sabit FP_YEDEK=0x8EFE
+sabit HAVUZ_MAKS=2048 sabit SEM_MAKS=240 sabit YER_HAVUZ_MAKS=256 sabit YER_MAKS=16
+sabit YAMA_MAKS=96 sabit DONGU_MAKS=16 sabit KIR_MAKS=32
+sabit SEM_SABIT=1 sabit SEM_VAR=2 sabit SEM_BAYT=3 sabit SEM_KELIME=4 sabit SEM_FONK=5
+
+sabit T_EOF=0 sabit T_ID=1 sabit T_SAYI=2 sabit T_METIN=3
+sabit T_APAR=10 sabit T_KPAR=11 sabit T_ASUS=12 sabit T_KSUS=13 sabit T_AKOS=14 sabit T_KKOS=15 sabit T_VIR=16
+sabit T_ARTI=20 sabit T_EKSI=21 sabit T_CARP=22 sabit T_BOL=23 sabit T_MOD=24
+sabit T_VEB=25 sabit T_VEYAB=26 sabit T_XOR=27 sabit T_DEG=28 sabit T_UNL=29
+sabit T_SKAY=30 sabit T_SGKAY=31 sabit T_ATAMA=32
+sabit T_ESIT=33 sabit T_EDEG=34 sabit T_KUC=35 sabit T_BUY=36 sabit T_KESIT=37 sabit T_BESIT=38
+sabit T_SABIT=40 sabit T_VAR=41 sabit T_BAYT=42 sabit T_KELIME=43 sabit T_IS=44 sabit T_YEREL=45
+sabit T_EGER=46 sabit T_DEGILSE=47 sabit T_IKEN=48 sabit T_DON=49 sabit T_KIR=50 sabit T_DEVAM=51 sabit T_VE=52 sabit T_VEYA=53
+
+sabit O_DUR=0 sabit O_YUKLE=1 sabit O_YAZ=2 sabit O_TOPLA=3 sabit O_OKU=4 sabit O_ARTIR=5 sabit O_AZALT=6
+sabit O_ATLA_SD=7 sabit O_CAGIR=8 sabit O_DON=9 sabit O_ATLA_S=10 sabit O_ATLA=12
+sabit O_KOP=16 sabit O_OKU16=18 sabit O_YAZ16=19 sabit O_PUSH=20 sabit O_POP=21 sabit O_SPOKU=22 sabit O_SPYAZ=23
+sabit O_CIKAR=24 sabit O_CARP=25 sabit O_BOL=26 sabit O_MOD=27 sabit O_KARS=28 sabit O_KARSS=29 sabit O_NEG=30 sabit O_MUT=31
+sabit O_VE=32 sabit O_VEYA=33 sabit O_XOR=34 sabit O_DEGIL=35 sabit O_SKAY=36 sabit O_SGKAY=37
+sabit O_AESIT=40 sabit O_ADEG=41 sabit O_AKUC=42
+sabit O_SIL=48 sabit O_PIK=49 sabit O_SON=50 sabit O_POKU=51 sabit O_CIZ=52 sabit O_KUT=53 sabit O_DOL=54 sabit O_KARE=55
+sabit O_RAST=56 sabit O_ZAM=57 sabit O_TUS=58 sabit O_SES=59 sabit O_BKOP=60 sabit O_BDOL=61 sabit O_GUNC=62 sabit O_SIN=63
+sabit O_ESIT_YUK=65 sabit O_DEG_YUK=129 sabit O_KUC_YUK=193
+
+sabit E_KAR=1 sabit E_SOZ=2 sabit E_TIR=3 sabit E_TABLO=4 sabit E_TANIM=5 sabit E_FONK=6 sabit E_ANA=7
+sabit E_DONGU=8 sabit E_KOD=9 sabit E_YAMA=10 sabit E_ATAMA=11 sabit E_SABIT=12 sabit E_YEREL=13 sabit E_TEKRAR=14
+
+var kay_ptr var satir var tok var tok_sayi var kod_pos var veri_pos var havuz_pos
+var sem_say var yer_say var yer_hpos var cerceve var yama_say var dongu_der var kir_say var son_etiket var rhs_imm
+
+bayt tok_metin[96] bayt gec_ad[32] bayt deyim_ad[32] bayt atom_ad[32]
+bayt isim_havuz[2048] kelime sem_ad[240] bayt sem_tur[240] kelime sem_deg[240] bayt sem_ek[240]
+bayt yer_havuz[256] kelime yer_ad[16] kelime yer_ofset[16]
+kelime yama_yer[96] kelime yama_sem[96]
+kelime dongu_bas[16] kelime kir_yer[32] bayt kir_der[32]
+
+# 1. Hata, Kod Uretimi (Emitter) ve Peephole Optimizasyonu
+is hata(kod) { yaz16(POSTA_HATA, kod) yaz16(POSTA_SATIR, satir) yaz16(POSTA_BOYUT, 0) dur() }
+
+is yay8(b) {
+  eger kod_pos >= KOD_MAKS { hata(E_KOD) }
+  yaz8(CIKTI_BAS + kod_pos, b)
+  kod_pos = kod_pos + 1
+}
+
+is yay16(v) { yay8(v >> 8) yay8(v & 255) }
+is yama16(yer, v) { yaz16(CIKTI_BAS + yer, v) eger son_etiket < v { son_etiket = v } }
+is y1(op, r1) { yay8(op) yay8(r1 << 6) }
+is y2(op, r1, r2) { yay8(op) yay8((r1 << 6) | (r2 << 4)) }
+is y3(op, r1, r2, r3) { yay8(op) yay8((r1 << 6) | (r2 << 4) | (r3 << 2)) }
+is y1s8(op, r1, s) { y1(op, r1) yay8(s) }
+is y1s16(op, r1, v) { y1(op, r1) yay16(v) }
+is yadr(op, adr) { yay8(op) yay16(adr) }
+is y1_0(op) { y1(op, 0) }
+is y2_00(op) { y2(op, 0, 0) }
+is y2_01(op) { y2(op, 0, 1) }
+is y0s8(op, s) { y1s8(op, 0, s) }
+is yuk0(v) { y1s16(O_YUKLE, 0, v) }
+is yuk1(v) { y1s16(O_YUKLE, 1, v) }
+is pop1() { y1(O_POP, 1) }
+is atla0() { yadr(O_ATLA, 0) don kod_pos - 2 }
+
+is y_yerel_adr(ofset) {
+  y2(O_KOP, 1, 3)
+  eger ofset < 32768 { y1s8(O_ARTIR, 1, ofset) }
+  degilse { y1s8(O_AZALT, 1, -ofset) }
+}
+
+is y_don() {
+  eger cerceve != 0 { y1(O_SPYAZ, 3) y1(O_POP, 3) }
+  yay8(O_DON)
+}
+
+is sabit_rhs_mi(rbas) {
+  yerel p
+  eger kod_pos != rbas + 4 { don 0 }
+  p = CIKTI_BAS + rbas
+  eger oku8(p) != O_YUKLE veya oku8(p + 1) != 0 { don 0 }
+  rhs_imm = oku16(p + 2) kod_pos = rbas - 2
+  don 1
+}
+
+is yanlis_atla() {
+  yerel p, v0, v1, b4, op
+  eger kod_pos >= son_etiket + 8 {
+    p = CIKTI_BAS + kod_pos - 8
+    eger oku8(p) == O_YUKLE ve oku8(p + 1) == 0 ve oku8(p + 5) == 0 {
+      v0 = oku16(p + 2) v1 = oku16(p + 6) b4 = oku8(p + 4) op = 0
+      eger v0 == 0 ve v1 == 1 {
+        eger b4 == O_ESIT_YUK { op = O_ADEG }
+        degilse eger b4 == O_DEG_YUK { op = O_AESIT }
+      } degilse eger v0 == 1 ve v1 == 0 ve b4 == O_KUC_YUK { op = O_AKUC }
+      eger op != 0 { kod_pos = kod_pos - 8 yadr(op, 0) don kod_pos - 2 }
+    }
+  }
+  y1s16(O_ATLA_S, 0, 0)
+  don kod_pos - 2
+}
+
+# 2. Metin ve Sembol Tablosu
+is str_esit(a, b) {
+  yerel i, ca, cb
+  i = 0
+  iken 1 {
+    ca = oku8(a + i) cb = oku8(b + i)
+    eger ca != cb { don 0 }
+    eger ca == 0 { don 1 }
+    i = i + 1
+  }
+}
+
+is str_kop(dst, src) {
+  yerel i, c
+  i = 0
+  iken 1 {
+    c = oku8(src + i) yaz8(dst + i, c) i = i + 1
+    eger c == 0 { don i }
+  }
+}
+
+is tablo_bul(ad, liste, ilk) {
+  yerel p, i, kod, c, ca
+  p = liste kod = ilk
+  iken 1 {
+    i = 0
+    iken 1 {
+      c = oku8(p + i) ca = oku8(ad + i)
+      eger (c == '|' veya c == 0) ve ca == 0 { don kod }
+      eger c != ca { kir }
+      i = i + 1
+    }
+    iken 1 {
+      c = oku8(p)
+      eger c == 0 { don 0 }
+      p = p + 1
+      eger c == '|' { kir }
+    }
+    kod = kod + 1
+  }
+}
+
+is bul_tablo(havuz, adlar, say, ad) {
+  yerel i
+  i = 0
+  iken i < say {
+    eger str_esit(havuz + oku16(adlar + (i << 1)), ad) { don i }
+    i = i + 1
+  }
+  don 0xFFFF
+}
+
+is sem_bul(ad) { don bul_tablo(isim_havuz, sem_ad, sem_say, ad) }
+
+is sem_ekle(ad, tur, deg, ek) {
+  yerel idx
+  eger sem_say >= SEM_MAKS veya havuz_pos + 32 > HAVUZ_MAKS { hata(E_TABLO) }
+  idx = sem_say
+  sem_ad[idx] = havuz_pos sem_tur[idx] = tur sem_deg[idx] = deg sem_ek[idx] = ek
+  havuz_pos = havuz_pos + str_kop(isim_havuz + havuz_pos, ad)
+  sem_say = idx + 1
+  don idx
+}
+
+is yerel_bul(ad) { don bul_tablo(yer_havuz, yer_ad, yer_say, ad) }
+
+is yerel_ekle(ad, ofset) {
+  yerel idx
+  eger yer_say >= YER_MAKS veya yer_hpos + 32 > YER_HAVUZ_MAKS { hata(E_YEREL) }
+  idx = yer_say
+  yer_ad[idx] = yer_hpos yer_ofset[idx] = ofset
+  yer_hpos = yer_hpos + str_kop(yer_havuz + yer_hpos, ad)
+  yer_say = idx + 1
+  don idx
+}
+
+# 3. Sozcuk Ayirici (Lexer)
+is kar_oku() { don oku8(kay_ptr) }
+
+is kar_al() {
+  yerel c
+  c = oku8(kay_ptr)
+  eger c != 0 { kay_ptr = kay_ptr + 1 eger c == '\n' { satir = satir + 1 } }
+  don c
+}
+
+is kacis() {
+  yerel c
+  c = kar_al()
+  eger c == 'n' { don 10 }
+  eger c == 'r' { don 13 }
+  eger c == 't' { don 9 }
+  eger c == '0' { don 0 }
+  don c
+}
+
+is harf_mi(c) { don c == '_' veya (c >= 'a' ve c <= 'z') veya (c >= 'A' ve c <= 'Z') }
+is rakam_mi(c) { don c >= '0' ve c <= '9' }
+
+is sayi_oku() {
+  yerel c, v, d
+  c = kar_al()
+  eger c == '0' ve (kar_oku() == 'x' veya kar_oku() == 'X') {
+    kar_al() v = 0
+    iken 1 {
+      c = kar_oku()
+      eger c == '_' { kar_al() devam }
+      eger rakam_mi(c) { d = c - '0' }
+      degilse eger c >= 'a' ve c <= 'f' { d = c - 'a' + 10 }
+      degilse eger c >= 'A' ve c <= 'F' { d = c - 'A' + 10 }
+      degilse { kir }
+      kar_al() v = (v << 4) | d
+    }
+    tok_sayi = v don T_SAYI
+  }
+  v = c - '0'
+  iken 1 {
+    c = kar_oku()
+    eger c == '_' { kar_al() devam }
+    eger !rakam_mi(c) { kir }
+    v = v * 10 + (kar_al() - '0')
+  }
+  tok_sayi = v don T_SAYI
+}
+
+is ileri() {
+  yerel c, c2, uz, kw, s, i
+  iken 1 {
+    c = kar_oku()
+    eger c > 0 ve c <= 32 { kar_al() }
+    degilse eger c == '#' { iken 1 { c = kar_al() eger c == 0 veya c == '\n' { kir } } }
+    degilse { kir }
+  }
+  c = kar_oku()
+  eger c == 0 { tok = T_EOF don }
+  eger harf_mi(c) {
+    uz = 0
+    iken harf_mi(kar_oku()) veya rakam_mi(kar_oku()) {
+      c = kar_al()
+      eger uz < 30 { tok_metin[uz] = c uz = uz + 1 }
+    }
+    tok_metin[uz] = 0
+    kw = tablo_bul(tok_metin, "sabit|var|bayt|kelime|is|yerel|eger|degilse|iken|don|kir|devam|ve|veya", T_SABIT)
+    eger kw != 0 { tok = kw } degilse { tok = T_ID }
+    don
+  }
+  eger rakam_mi(c) { tok = sayi_oku() don }
+  eger c == '\'' {
+    kar_al() c = kar_al()
+    eger c == 0 { hata(E_TIR) }
+    eger c == '\\' { c = kacis() }
+    eger kar_al() != '\'' { hata(E_TIR) }
+    tok_sayi = c tok = T_SAYI don
+  }
+  eger c == '"' {
+    kar_al() uz = 0
+    iken 1 {
+      c = kar_al()
+      eger c == 0 veya c == '\n' { hata(E_TIR) }
+      eger c == '"' { kir }
+      eger c == '\\' { c = kacis() }
+      eger uz < 90 { tok_metin[uz] = c uz = uz + 1 }
+    }
+    tok_metin[uz] = 0 tok = T_METIN don
+  }
+  c = kar_al()
+  s = "(){}[],+-*/%&|^~" i = 0
+  iken i < 16 {
+    eger oku8(s + i) == c {
+      eger i < 7 { tok = 10 + i } degilse { tok = 13 + i }
+      don
+    }
+    i = i + 1
+  }
+  c2 = kar_oku()
+  eger c == '=' { tok = T_ATAMA eger c2 == '=' { kar_al() tok = T_ESIT } don }
+  eger c == '!' { tok = T_UNL eger c2 == '=' { kar_al() tok = T_EDEG } don }
+  eger c == '<' veya c == '>' {
+    tok = T_KUC eger c == '>' { tok = T_BUY }
+    eger c2 == '=' { kar_al() tok = tok + 2 }
+    degilse eger c2 == c { kar_al() tok = tok - 5 }
+    don
+  }
+  hata(E_KAR)
+}
+
+is bekle(t) { eger tok != t { hata(E_SOZ) } ileri() }
+is bekle_id() { eger tok != T_ID { hata(E_SOZ) } }
+
+# 4. Ust Duzey Tanimlamalar
+is sabit_coz() {
+  yerel v, idx
+  eger tok == T_EKSI { ileri() don -sabit_coz() }
+  eger tok == T_SAYI { v = tok_sayi ileri() don v }
+  eger tok == T_ID {
+    idx = sem_bul(tok_metin)
+    eger idx == 0xFFFF veya sem_tur[idx] != SEM_SABIT { hata(E_SABIT) }
+    v = sem_deg[idx] ileri() don v
+  }
+  hata(E_SABIT)
+}
+
+is yeni_ad_al() {
+  ileri() bekle_id() str_kop(gec_ad, tok_metin)
+  eger sem_bul(gec_ad) != 0xFFFF { hata(E_TEKRAR) }
+  ileri()
+}
+
+is ust_is() {
+  yerel idx, ps, ls, i
+  ileri() bekle_id()
+  idx = sem_bul(tok_metin)
+  eger idx == 0xFFFF { sem_ekle(tok_metin, SEM_FONK, kod_pos, 1) }
+  degilse {
+    eger sem_tur[idx] != SEM_FONK veya sem_ek[idx] != 0 { hata(E_TEKRAR) }
+    sem_ek[idx] = 1 sem_deg[idx] = kod_pos
+  }
+  yer_say = 0 yer_hpos = 0 ileri() bekle(T_APAR) ps = 0
+  eger tok != T_KPAR {
+    iken 1 {
+      bekle_id() yerel_ekle(tok_metin, 0) ps = ps + 1 ileri()
+      eger tok != T_VIR { kir }
+      ileri()
+    }
+  }
+  bekle(T_KPAR)
+  i = 0
+  iken i < ps { yer_ofset[i] = 4 + ((ps - 1 - i) << 1) i = i + 1 }
+  bekle(T_ASUS) ls = 0
+  iken tok == T_YEREL {
+    ileri()
+    iken 1 {
+      bekle_id() ls = ls + 1 yerel_ekle(tok_metin, -(ls << 1)) ileri()
+      eger tok != T_VIR { kir }
+      ileri()
+    }
+  }
+  eger ps != 0 veya ls != 0 {
+    cerceve = 1 y1(O_PUSH, 3) y1(O_SPOKU, 3)
+    eger ls != 0 { y2(O_KOP, 1, 3) y1s8(O_AZALT, 1, ls << 1) y1(O_SPYAZ, 1) }
+  } degilse { cerceve = 0 }
+  son_etiket = kod_pos
+  iken tok != T_KSUS ve tok != T_EOF { deyim() }
+  bekle(T_KSUS)
+  eger !(son_etiket < kod_pos ve oku8(CIKTI_BAS + kod_pos - 1) == O_DON) {
+    yuk0(0) y_don()
+  }
+}
+
+# 5. Blok ve Deyim Derleyicisi
+is blok() { bekle(T_ASUS) iken tok != T_KSUS ve tok != T_EOF { deyim() } bekle(T_KSUS) }
+
+is dizi_adr_bul(ad, err) {
+  yerel idx, tur
+  idx = sem_bul(ad)
+  eger idx == 0xFFFF { hata(E_TANIM) }
+  tur = sem_tur[idx]
+  eger tur != SEM_BAYT ve tur != SEM_KELIME { hata(err) }
+  ileri() ifade() bekle(T_KKOS)
+  eger tur == SEM_KELIME { y0s8(O_SKAY, 1) }
+  yuk1(sem_deg[idx]) y2_01(O_TOPLA)
+  don tur
+}
+
+is eger_d() {
+  yerel yyer, syer
+  ileri() ifade() yyer = yanlis_atla() blok()
+  eger tok == T_DEGILSE {
+    ileri() syer = atla0() yama16(yyer, kod_pos)
+    eger tok == T_EGER { eger_d() } degilse { blok() }
+    yama16(syer, kod_pos)
+  } degilse { yama16(yyer, kod_pos) }
+}
+
+is iken_d() {
+  yerel bas, cyer, son
+  ileri()
+  eger dongu_der >= DONGU_MAKS { hata(E_YAMA) }
+  bas = kod_pos son_etiket = bas
+  dongu_bas[dongu_der] = bas dongu_der = dongu_der + 1
+  ifade() cyer = yanlis_atla() blok()
+  yadr(O_ATLA, bas) son = kod_pos yama16(cyer, son)
+  iken kir_say > 0 {
+    eger kir_der[kir_say - 1] != dongu_der { kir }
+    kir_say = kir_say - 1 yama16(kir_yer[kir_say], son)
+  }
+  dongu_der = dongu_der - 1
+}
+
+is id_deyim() {
+  yerel idx, tur, ofset
+  str_kop(deyim_ad, tok_metin) ileri()
+  eger tok == T_APAR { cagri(deyim_ad) don }
+  eger tok == T_AKOS {
+    tur = dizi_adr_bul(deyim_ad, E_ATAMA)
+    bekle(T_ATAMA) y1_0(O_PUSH) ifade() pop1()
+    eger tur == SEM_KELIME { y2_01(O_YAZ16) } degilse { y2_01(O_YAZ) }
+    don
+  }
+  eger tok == T_ATAMA {
+    idx = yerel_bul(deyim_ad)
+    eger idx != 0xFFFF { ofset = yer_ofset[idx] ileri() ifade() y_yerel_adr(ofset) y2_01(O_YAZ16) don }
+    idx = sem_bul(deyim_ad)
+    eger idx == 0xFFFF { hata(E_TANIM) }
+    eger sem_tur[idx] != SEM_VAR { hata(E_ATAMA) }
+    ofset = sem_deg[idx] ileri() ifade() yuk1(ofset) y2_01(O_YAZ16) don
+  }
+  hata(E_SOZ)
+}
+
+is deyim() {
+  eger tok == T_EGER { eger_d() don }
+  eger tok == T_IKEN { iken_d() don }
+  eger tok == T_DON {
+    ileri()
+    eger tok == T_KSUS { yuk0(0) } degilse { ifade() }
+    y_don() don
+  }
+  eger tok == T_KIR veya tok == T_DEVAM {
+    eger dongu_der == 0 { hata(E_DONGU) }
+    eger tok == T_KIR {
+      eger kir_say >= KIR_MAKS { hata(E_YAMA) }
+      kir_yer[kir_say] = atla0() kir_der[kir_say] = dongu_der kir_say = kir_say + 1
+    } degilse { yadr(O_ATLA, dongu_bas[dongu_der - 1]) }
+    ileri() don
+  }
+  eger tok == T_ID { id_deyim() don }
+  hata(E_SOZ)
+}
+
+# 6. Ifade Ayristirici (Peephole Sabit Optimizasyonlu)
+is y_ikili() { y2(O_KOP, 1, 0) y1_0(O_POP) }
+is yk01(kop) { yuk0(0) y1s16(kop, 0, 1) }
+is rhs_basla() { ileri() y1_0(O_PUSH) don kod_pos }
+
+is ifade() {
+  yerel dyer, syer
+  ve_if()
+  iken tok == T_VEYA {
+    ileri() y1s16(O_ATLA_SD, 0, 0) dyer = kod_pos - 2
+    ve_if() y1s16(O_ATLA_S, 0, 0) syer = kod_pos - 2
+    yama16(dyer, kod_pos) yuk0(1) yama16(syer, kod_pos)
+  }
+}
+
+is ve_if() {
+  yerel syer
+  kars_if()
+  iken tok == T_VE {
+    ileri() y1s16(O_ATLA_S, 0, 0) syer = kod_pos - 2
+    kars_if() y0s8(O_KARSS, 0) yk01(O_DEG_YUK) yama16(syer, kod_pos)
+  }
+}
+
+is kars_if() {
+  yerel op, rbas, imm8
+  bit_if()
+  iken tok >= T_ESIT ve tok <= T_BESIT {
+    op = tok rbas = rhs_basla() bit_if() imm8 = 0
+    eger sabit_rhs_mi(rbas) {
+      eger rhs_imm < 256 ve op != T_BUY ve op != T_KESIT { y0s8(O_KARSS, rhs_imm) imm8 = 1 }
+      degilse { yuk1(rhs_imm) }
+    } degilse { y_ikili() }
+    eger imm8 == 0 {
+      eger op == T_BUY veya op == T_KESIT { y2(O_KARS, 1, 0) } degilse { y2_01(O_KARS) }
+    }
+    eger op <= T_BUY {
+      eger op == T_BUY { op = T_KUC }
+      yk01(((op - 32) << 6) | 1)
+    } degilse { yuk0(1) y1s16(O_KUC_YUK, 0, 0) }
+  }
+}
+
+is bit_if() {
+  yerel op, rbas
+  top_if()
+  iken tok >= T_VEB ve tok <= T_XOR {
+    op = tok rbas = rhs_basla() top_if()
+    eger sabit_rhs_mi(rbas) { yuk1(rhs_imm) } degilse { y_ikili() }
+    y2_01(op + 7)
+  }
+}
+
+is top_if() {
+  yerel op, rbas
+  crp_if()
+  iken tok == T_ARTI veya tok == T_EKSI {
+    op = tok rbas = rhs_basla() crp_if()
+    eger sabit_rhs_mi(rbas) {
+      eger rhs_imm < 256 { y0s8(op - 15, rhs_imm) devam }
+      yuk1(rhs_imm)
+    } degilse { y_ikili() }
+    eger op == T_ARTI { y2_01(O_TOPLA) } degilse { y2_01(O_CIKAR) }
+  }
+}
+
+is crp_if() {
+  yerel op, rbas, lbas
+  tekli()
+  iken (tok >= T_CARP ve tok <= T_MOD) veya tok == T_SKAY veya tok == T_SGKAY {
+    op = tok rbas = rhs_basla() tekli()
+    eger sabit_rhs_mi(rbas) {
+      eger op >= T_SKAY ve rhs_imm < 16 { y0s8(op + 6, rhs_imm) devam }
+      yuk1(rhs_imm)
+    } degilse { y_ikili() }
+    eger op <= T_MOD { y2_01(op + 3) }
+    degilse {
+      lbas = kod_pos y1s16(O_ATLA_S, 1, lbas + 13)
+      y0s8(op + 6, 1) y1s8(O_AZALT, 1, 1) yadr(O_ATLA, lbas)
+    }
+  }
+}
+
+is tekli() {
+  eger tok == T_EKSI { ileri() tekli() y1_0(O_NEG) don }
+  eger tok == T_DEG { ileri() tekli() y1_0(O_DEGIL) don }
+  eger tok == T_UNL { ileri() tekli() y0s8(O_KARSS, 0) yk01(O_ESIT_YUK) don }
+  atom()
+}
+
+is atom() {
+  yerel sbas, i, b, idx, tur, deg
+  eger tok == T_SAYI { yuk0(tok_sayi) ileri() don }
+  eger tok == T_METIN {
+    sbas = atla0() + 2 i = 0
+    iken 1 { b = tok_metin[i] yay8(b) eger b == 0 { kir } i = i + 1 }
+    yama16(sbas - 2, kod_pos) yuk0(sbas) ileri() don
+  }
+  eger tok == T_APAR { ileri() ifade() bekle(T_KPAR) don }
+  eger tok == T_ID {
+    str_kop(atom_ad, tok_metin) ileri()
+    eger tok == T_APAR { cagri(atom_ad) don }
+    eger tok == T_AKOS {
+      eger dizi_adr_bul(atom_ad, E_TANIM) == SEM_KELIME { y2_00(O_OKU16) } degilse { y2_00(O_OKU) }
+      don
+    }
+    idx = yerel_bul(atom_ad)
+    eger idx != 0xFFFF { y_yerel_adr(yer_ofset[idx]) y2_01(O_OKU16) don }
+    idx = sem_bul(atom_ad)
+    eger idx == 0xFFFF { hata(E_TANIM) }
+    tur = sem_tur[idx] deg = sem_deg[idx]
+    eger tur == SEM_VAR { yuk1(deg) y2_01(O_OKU16) } degilse { yuk0(deg) }
+    don
+  }
+  hata(E_SOZ)
+}
+
+# 7. Yerlesik Donanim Komutlari (22 Adet) ve Kullanici Fonksiyon Cagrilari
+is yerlesik_bul(ad) {
+  yerel id
+  id = tablo_bul(ad, "sil|guncelle|kare|dur|rastgele|zaman|oku8|oku16|sinus|mutlak|tus", 1)
+  eger id != 0 { don id }
+  don tablo_bul(ad, "yaz8|yaz16|piksel|sondur|piksel_oku|ses|kopyala|doldur|cizgi|kutu|dolu", 12)
+}
+
+is arg_it() { ifade() y1_0(O_PUSH) }
+is arg_v() { arg_it() bekle(T_VIR) }
+
+is yerlesik_d(id) {
+  yerel kod
+  ileri()
+  eger id <= 6 {
+    bekle(T_KPAR)
+    eger id <= 3 { yay8(oku8("0>7" + id - 1)) }
+    degilse eger id == 4 { yay8(0) }
+    degilse { y1_0(id + 51) }
+    don
+  }
+  eger id == 11 { kod = sabit_coz() bekle(T_KPAR) y0s8(O_TUS, kod) don }
+  eger id <= 10 {
+    ifade() bekle(T_KPAR)
+    eger id == 7 { y2_00(O_OKU) } degilse eger id == 8 { y2_00(O_OKU16) }
+    degilse eger id == 9 { y2_00(O_SIN) } degilse { y1_0(O_MUT) }
+    don
+  }
+  eger id <= 17 {
+    arg_v() ifade() bekle(T_KPAR)
+    eger id <= 13 { pop1() eger id == 12 { y2_01(O_YAZ) } degilse { y2_01(O_YAZ16) } don }
+    y_ikili()
+    eger id <= 15 { y2_01(id + 35) }
+    degilse eger id == 16 { y3(O_POKU, 0, 0, 1) }
+    degilse { y2_01(O_SES) }
+    don
+  }
+  eger id <= 19 {
+    arg_v() arg_v() ifade() bekle(T_KPAR)
+    y2(O_KOP, 2, 0) pop1() y1_0(O_POP) yay8(id + 42)
+    don
+  }
+  arg_v() arg_v() arg_v() arg_it() bekle(T_KPAR)
+  yuk0(FP_YEDEK) y2(O_YAZ16, 3, 0)
+  y1(O_POP, 3) y1(O_POP, 2) pop1() y1_0(O_POP)
+  yay8(id + 32)
+  yuk0(FP_YEDEK) y2(O_OKU16, 3, 0)
+}
+
+is cagri(ad) {
+  yerel id, idx, argc
+  id = yerlesik_bul(ad)
+  eger id != 0 { yerlesik_d(id) don }
+  idx = sem_bul(ad)
+  eger idx == 0xFFFF { idx = sem_ekle(ad, SEM_FONK, 0, 0) }
+  degilse eger sem_tur[idx] != SEM_FONK { hata(E_FONK) }
+  ileri() argc = 0
+  eger tok != T_KPAR {
+    iken 1 { arg_it() argc = argc + 1 eger tok != T_VIR { kir } ileri() }
+  }
+  bekle(T_KPAR)
+  eger sem_ek[idx] == 1 { yadr(O_CAGIR, sem_deg[idx]) }
+  degilse {
+    eger yama_say >= YAMA_MAKS { hata(E_YAMA) }
+    yadr(O_CAGIR, 0) yama_yer[yama_say] = kod_pos - 2 yama_sem[yama_say] = idx yama_say = yama_say + 1
+  }
+  eger argc == 1 { pop1() }
+  degilse eger argc == 2 { pop1() pop1() }
+  degilse eger argc != 0 { y1(O_SPOKU, 1) y1s8(O_ARTIR, 1, argc << 1) y1(O_SPYAZ, 1) }
+}
+
+# 8. Ana Giris Noktasi
+is ana() {
+  yerel i, idx, tur, adet
+  kay_ptr = KAYNAK_BAS satir = 1 veri_pos = VERI_BAS
+  yadr(O_CAGIR, 0) yay8(O_DUR)
+  ileri()
+  iken tok != T_EOF {
+    eger tok == T_SABIT {
+      yeni_ad_al() bekle(T_ATAMA) sem_ekle(gec_ad, SEM_SABIT, sabit_coz(), 0)
+    } degilse eger tok >= T_VAR ve tok <= T_KELIME {
+      tur = tok - 39 yeni_ad_al() adet = 2
+      eger tur != SEM_VAR {
+        bekle(T_AKOS) adet = sabit_coz() bekle(T_KKOS)
+        eger tur == SEM_KELIME { adet = adet << 1 }
+      }
+      sem_ekle(gec_ad, tur, veri_pos, 0) veri_pos = veri_pos + adet
+    } degilse eger tok == T_IS { ust_is() }
+    degilse { hata(E_SOZ) }
+  }
+  i = 0
+  iken i < yama_say {
+    idx = yama_sem[i]
+    eger sem_ek[idx] != 1 { hata(E_FONK) }
+    yama16(yama_yer[i], sem_deg[idx])
+    i = i + 1
+  }
+  idx = sem_bul("ana")
+  eger idx == 0xFFFF veya sem_tur[idx] != SEM_FONK veya sem_ek[idx] != 1 { hata(E_ANA) }
+  yama16(1, sem_deg[idx])
+  yaz16(POSTA_BOYUT, kod_pos)
+  yaz16(POSTA_HATA, 0)
+  yaz16(POSTA_SEM_SAY, sem_say)
+}

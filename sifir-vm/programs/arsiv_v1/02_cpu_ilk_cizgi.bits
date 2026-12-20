@@ -1,0 +1,41 @@
+; ======================================================================
+; ADIM 2A: İŞLEMCİNİN İLK PROGRAMI (SADECE 7 KOMUT!)
+; ======================================================================
+; DİKKAT: Artık @10000000_... (VRAM) adresine doğrudan yazmıyoruz!
+; Programımız @00000000_00000000 (Program RAM — ilk hane 0!) içinde duruyor.
+; Ekran başta TAMAMEN SİYAH!
+;
+; Pencerede [SPACE] tuşuna her bastığında SIFIR-CPU v0.1 sıradaki komutu
+; okuyup kendi kendine ekrana iki satır ışık çizecek!
+;
+; Komut Sözlüğümüz (SIFIR-ISA v0.1):
+;   0000_0000                       = DUR   (Makineyi durdur)
+;   0000_0001  [reg]  [üst] [alt]   = YUKLE (reg <- 16-bit sayı)
+;   0000_0010  [veri] [adres]       = YAZ   (RAM[adres] <- veri alt 8 bit)
+;   0000_0011  [hedef] [kaynak]     = TOPLA (hedef <- hedef + kaynak)
+;
+; Register Kodları: R0=0000_0000, R1=0000_0001, R2=0000_0010, R3=0000_0011
+; ======================================================================
+
+@00000000_00000000
+
+; 1) YUKLE R0 <- 0x8000 (Ekranın ilk baytı: Satır 0, Sütun 0..7)
+0000_0001  0000_0000  10000000 00000000
+
+; 2) YUKLE R1 <- 16 (Bir alt satıra inmek için eklenecek adım)
+0000_0001  0000_0001  00000000 00010000
+
+; 3) YUKLE R2 <- 1111_1100 (6 piksellik yatay çizgi)
+0000_0001  0000_0010  00000000 11111100
+
+; 4) YAZ R2 -> [R0] (Satır 0'a çizgiyi çiz!)
+0000_0010  0000_0010  0000_0000
+
+; 5) TOPLA R0 <- R0 + R1 (R0 artık 0x8010 = Satır 1 oldu!)
+0000_0011  0000_0000  0000_0001
+
+; 6) YAZ R2 -> [R0] (Satır 1'e çizgiyi çiz!)
+0000_0010  0000_0010  0000_0000
+
+; 7) DUR (Makineyi durdur)
+0000_0000

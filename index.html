@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SIFIR — 0 ve 1'den Ekrana "Hi"</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <span class="bit-dot off">0</span>
+          <span class="bit-dot on">1</span>
+        </div>
+        <div class="brand-text">
+          <h1>SIFIR <span class="brand-sub">// Sıfırdan Teknoloji Simülasyonu</span></h1>
+          <p class="goal-pill">Hedef 1: Simsiyah Ekrana <strong>"Hi"</strong> Yazdırmak</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-tower" class="icon-btn" title="İcat ettiğimiz kavramlar kulesi">
+          <span class="btn-icon">◫</span>
+          <span>Soyutlama Kulesi</span>
+          <span id="tower-count" class="badge">0/6</span>
+        </button>
+        <button id="btn-roadmap" class="icon-btn" title="Gelecek hedefler yol haritası">
+          <span class="btn-icon">◎</span>
+          <span>Gelecek Hedefler</span>
+        </button>
+        <button id="btn-sound" class="icon-btn" title="Donanım seslerini aç/kapat" aria-pressed="true">
+          <span id="sound-icon" class="btn-icon">♪</span>
+          <span id="sound-label">Ses Açık</span>
+        </button>
+        <button id="btn-reset-step" class="icon-btn ghost" title="Bu adımı sıfırla">
+          <span class="btn-icon">↺</span>
+          <span>Adımı Sıfırla</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Baby Steps Stepper -->
+    <nav class="stepper" aria-label="Bebek Adımları">
+      <div id="stepper-list" class="stepper-list"></div>
+    </nav>
+
+    <!-- Main Simulation Workspace -->
+    <main class="workspace">
+      <!-- Left: Machine Stage (Pitch-Black Screen + Wires + Hardware Controls) -->
+      <section class="stage-column" aria-label="Donanım Simülasyonu">
+        <div class="stage-card">
+          <div class="stage-header">
+            <div>
+              <span id="step-eyebrow" class="eyebrow">ADIM 1 / 6</span>
+              <h2 id="step-title" class="stage-title">İlk Kıvılcım</h2>
+            </div>
+            <div id="stage-header-tools" class="stage-tools"></div>
+          </div>
+
+          <!-- Dynamic Simulation Stage Content -->
+          <div id="stage-content" class="stage-content"></div>
+        </div>
+      </section>
+
+      <!-- Right: Pedagogical Guide & Checklist -->
+      <aside class="guide-column" aria-label="Rehber ve Görev">
+        <div class="guide-card">
+          <div class="guide-section">
+            <div class="section-label">EVRENDE ŞU AN NE VAR?</div>
+            <p id="guide-universe" class="guide-text"></p>
+          </div>
+
+          <div class="guide-section">
+            <div class="section-label">NEDEN BU ADIM?</div>
+            <p id="guide-why" class="guide-text muted"></p>
+          </div>
+
+          <div class="guide-section mission-box">
+            <div class="section-label">BEBEK ADIMI GÖREVİ</div>
+            <ul id="guide-checklist" class="checklist"></ul>
+            <div id="guide-extra" class="guide-extra"></div>
+          </div>
+
+          <!-- Unlocked Invention Card -->
+          <div id="invention-card" class="invention-card hidden">
+            <div class="invention-badge">✦ YENİ İCAT KAZANILDI</div>
+            <h3 id="invention-title"></h3>
+            <p id="invention-desc"></p>
+            <div class="invention-actions">
+              <button id="btn-next-step" class="primary-btn">
+                Sonraki Adıma Geç →
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Modal: Abstraction Tower -->
+  <div id="modal-tower" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-tower-title">
+    <div class="modal-backdrop" data-close-modal="modal-tower"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <span class="eyebrow">SIFIRDAN İNŞA ETTİĞİMİZ KATMANLAR</span>
+          <h2 id="modal-tower-title">Soyutlama Kulesi</h2>
+        </div>
+        <button class="close-btn" data-close-modal="modal-tower" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-intro">
+          Başlangıçta sadece <strong>0</strong>, <strong>1</strong> ve simsiyah bir ekran vardı. Her bebek adımında bir önceki katmanın üzerine yeni bir buluş ekliyoruz:
+        </p>
+        <div id="tower-layers" class="tower-layers"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Future Roadmap -->
+  <div id="modal-roadmap" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-roadmap-title">
+    <div class="modal-backdrop" data-close-modal="modal-roadmap"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <span class="eyebrow">UZUN YOLCULUK</span>
+          <h2 id="modal-roadmap-title">Gelecek Hedefler</h2>
+        </div>
+        <button class="close-btn" data-close-modal="modal-roadmap" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-intro">
+          Hiçbir teknolojinin olmadığı bu evrende her hedefi bebek adımlarıyla, neyin ne olduğunu bizzat hissederek inşa edeceğiz:
+        </p>
+        <div id="roadmap-list" class="roadmap-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Goal 1 Celebration -->
+  <div id="modal-victory" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-victory-title">
+    <div class="modal-backdrop" data-close-modal="modal-victory"></div>
+    <div class="modal-dialog victory-dialog">
+      <div class="modal-header">
+        <div>
+          <span class="eyebrow emerald">HEDEF 1 TAMAMLANDI</span>
+          <h2 id="modal-victory-title">Sıfırdan Ekrana "Hi" Yazdırdık!</h2>
+        </div>
+        <button class="close-btn" data-close-modal="modal-victory" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="victory-screen-preview" class="victory-preview"></div>
+        <p class="modal-intro">
+          Hiçbir programlama dili, derleyici, işletim sistemi veya hazır alfabe olmadan; sadece <strong>0 ve 1</strong> ile başlayıp kendi ekranımızı, adreslememizi, belleğimizi, alfabemizi ve ilk makine kodu programımızı icat ettik.
+        </p>
+        <div id="victory-summary" class="victory-summary"></div>
+        <div class="victory-actions">
+          <button id="btn-go-sandbox" class="primary-btn">Serbest Laboratuvara Geç →</button>
+          <button class="icon-btn" data-close-modal="modal-victory">Bu Adımda Kal</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts (works seamlessly on both http:// and file://) -->
+  <script src="js/config.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/screen.js"></script>
+  <script src="js/steps/step1.js"></script>
+  <script src="js/steps/step2.js"></script>
+  <script src="js/steps/step3.js"></script>
+  <script src="js/steps/step4.js"></script>
+  <script src="js/steps/step5.js"></script>
+  <script src="js/steps/step6.js"></script>
+  <script src="js/steps/sandbox.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

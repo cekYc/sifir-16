@@ -1,0 +1,227 @@
+; ======================================================================
+; ADIM 7: MİNİ YAZI EDİTÖRÜ (SİL / BACKSPACE + ENTER / ALT SATIR!)
+; ======================================================================
+; ÖNEMLİ GERÇEK:
+;   'SİL' (28) ve 'ENTER' (29) İŞLEMCİ KOMUTU DEĞİLDİR!
+;   Tıpkı 'A' (1) gibi sıradan birer klavye tuş kodudur.
+;   Silme ve alt satıra inme işini tamamen BU PROGRAM (yazılım)
+;   elimizdeki mevcut 13 CPU komutuyla kendisi yapıyor!
+;
+; Ekranımız: 8 metin satırı (0..7) x 16 sütun (0..15)
+;   - 1 metin satırı aşağı inmek = +128 bayt (8 piksel satırı x 16 bayt)
+;   - SATIR ve SUTUN değişkenleri RAM'de kendi çekmecelerinde duruyor!
+;
+; Desteklenen tuşlar:
+;   A, B, C, E, F, H, I, L, M, O, R, S, T, !, BOŞLUK, SİL (Backspace), ENTER
+;   Örnek: "MERHABA" yaz -> ENTER -> "SIFIR!" yaz -> Backspace ile sil!
+; ======================================================================
+
+BEKLE:
+    YUKLE R1, 36864         ; Klavye çekmecesi
+    OKU   R2, R1            ; Basılan tuş kodunu R2'ye al
+    ATLA_S R2, BEKLE        ; 0 ise (tuş yoksa) beklemeye devam
+
+    ; Tuşu aldık — klavye çekmecesini hemen 0'a sıfırla!
+    YUKLE R0, 0
+    YAZ   R0, R1
+
+    ; --- ÖZEL TUŞLAR (SİL ve ENTER — işlemci komutu değil, yazılım!) ---
+    ESITSE_ATLA R2, 28, TUS_SIL      ; Backspace = 28
+    ESITSE_ATLA R2, 29, TUS_ENTER    ; Enter     = 29
+    ESITSE_ATLA R2, 27, TUS_BOSLUK   ; Boşluk    = 27
+
+    ; --- HARFLER ---
+    ESITSE_ATLA R2, 1,  TUS_A
+    ESITSE_ATLA R2, 2,  TUS_B
+    ESITSE_ATLA R2, 3,  TUS_C
+    ESITSE_ATLA R2, 5,  TUS_E
+    ESITSE_ATLA R2, 6,  TUS_F
+    ESITSE_ATLA R2, 8,  TUS_H
+    ESITSE_ATLA R2, 9,  TUS_I
+    ESITSE_ATLA R2, 12, TUS_L
+    ESITSE_ATLA R2, 13, TUS_M
+    ESITSE_ATLA R2, 15, TUS_O
+    ESITSE_ATLA R2, 18, TUS_R
+    ESITSE_ATLA R2, 19, TUS_S
+    ESITSE_ATLA R2, 20, TUS_T
+    ESITSE_ATLA R2, 30, TUS_UNLEM
+
+    ATLA BEKLE
+
+; --- SİL (BACKSPACE): İmleci 1 geri al ve üstüne boşluk çiz! ---
+TUS_SIL:
+    YUKLE R3, SUTUN
+    OKU   R2, R3            ; R2 = mevcut sütun (0..15)
+    ATLA_S R2, SIL_UST_SATIR ; Sütun 0 ise bir üst satırın sonuna çık!
+    AZALT R2, 1             ; Sütun > 0 -> sadece 1 sola çek
+    YAZ   R2, R3            ; Yeni sütunu kaydet
+    ATLA  SIL_TEMIZLE
+
+SIL_UST_SATIR:
+    YUKLE R3, SATIR
+    OKU   R2, R3            ; R2 = mevcut satır (0..7)
+    ATLA_S R2, BEKLE        ; Hem satır 0 hem sütun 0 -> silinecek bir şey yok!
+    AZALT R2, 1             ; 1 üst satıra çık
+    YAZ   R2, R3            ; Yeni satırı kaydet
+    YUKLE R3, SUTUN
+    YUKLE R2, 15            ; Üst satırın en sağ sütununa (15) git
+    YAZ   R2, R3
+
+SIL_TEMIZLE:
+    YUKLE R1, HARF_BOSLUK   ; Boş (tüm bitleri 0) kalıbı seç
+    CAGIR ADRES_HESAPLA     ; R0 = yeni (SATIR, SUTUN) ekran adresi
+    CAGIR HARF_CIZ          ; Eski harfin üstünü karartarak SİL!
+    ATLA  BEKLE
+
+; --- ENTER (ALT SATIR): Sütunu 0 yap, Satırı +1 artır! ---
+TUS_ENTER:
+    YUKLE R3, SUTUN
+    YUKLE R2, 0
+    YAZ   R2, R3            ; SUTUN = 0 (satır başına dön)
+
+    YUKLE R3, SATIR
+    OKU   R2, R3            ; R2 = mevcut satır
+    ARTIR R2, 1             ; SATIR + 1
+    ESITSE_ATLA R2, 8, SATIR_BASA
+    ATLA  SATIR_KAYDET
+
+SATIR_BASA:
+    YUKLE R2, 0             ; 8. satırdan sonra en üste (0) sar
+
+SATIR_KAYDET:
+    YAZ   R2, R3            ; Yeni satırı RAM'e kaydet
+    ATLA  BEKLE
+
+; --- HARF YÖNLENDİRMELERİ ---
+TUS_BOSLUK:
+    YUKLE R1, HARF_BOSLUK
+    ATLA YAZ_VE_ILERLE
+TUS_A:
+    YUKLE R1, HARF_A
+    ATLA YAZ_VE_ILERLE
+TUS_B:
+    YUKLE R1, HARF_B
+    ATLA YAZ_VE_ILERLE
+TUS_C:
+    YUKLE R1, HARF_C
+    ATLA YAZ_VE_ILERLE
+TUS_E:
+    YUKLE R1, HARF_E
+    ATLA YAZ_VE_ILERLE
+TUS_F:
+    YUKLE R1, HARF_F
+    ATLA YAZ_VE_ILERLE
+TUS_H:
+    YUKLE R1, HARF_H
+    ATLA YAZ_VE_ILERLE
+TUS_I:
+    YUKLE R1, HARF_I
+    ATLA YAZ_VE_ILERLE
+TUS_L:
+    YUKLE R1, HARF_L
+    ATLA YAZ_VE_ILERLE
+TUS_M:
+    YUKLE R1, HARF_M
+    ATLA YAZ_VE_ILERLE
+TUS_O:
+    YUKLE R1, HARF_O
+    ATLA YAZ_VE_ILERLE
+TUS_R:
+    YUKLE R1, HARF_R
+    ATLA YAZ_VE_ILERLE
+TUS_S:
+    YUKLE R1, HARF_S
+    ATLA YAZ_VE_ILERLE
+TUS_T:
+    YUKLE R1, HARF_T
+    ATLA YAZ_VE_ILERLE
+TUS_UNLEM:
+    YUKLE R1, HARF_UNLEM
+    ATLA YAZ_VE_ILERLE
+
+; --- HARFİ (SATIR, SUTUN) KONUMUNA ÇİZ VE İMLECİ İLERLET ---
+YAZ_VE_ILERLE:
+    CAGIR ADRES_HESAPLA     ; R0 = 32768 + (SATIR * 128) + SUTUN  (R1 bozulmaz!)
+    CAGIR HARF_CIZ          ; R1'deki harfi R0'a çiz!
+
+    YUKLE R3, SUTUN
+    OKU   R2, R3
+    ARTIR R2, 1             ; SUTUN + 1
+    ESITSE_ATLA R2, 16, TUS_ENTER ; 16. harf dolduysa otomatik alt satıra in!
+    YAZ   R2, R3
+    ATLA  BEKLE
+
+; ======================================================================
+; FONKSİYON 1: ADRES_HESAPLA
+; Çıktı: R0 = 32768 + (SATIR * 128) + SUTUN   (R1'e hiç dokunmaz!)
+; ======================================================================
+ADRES_HESAPLA:
+    YUKLE R0, 32768         ; Satır 0 başlangıcı
+    YUKLE R3, SATIR
+    OKU   R2, R3            ; R2 = kaç satır aşağı ineceğiz? (0..7)
+    ATLA_S R2, SUTUN_EKLE   ; SATIR == 0 ise hiç +128 ekleme
+SATIR_CARP:
+    ARTIR R0, 128           ; 1 metin satırı = +128 bayt!
+    AZALT R2, 1
+    ATLA_SD R2, SATIR_CARP
+SUTUN_EKLE:
+    YUKLE R3, SUTUN
+    OKU   R2, R3            ; R2 = SUTUN (0..15)
+    TOPLA R0, R2            ; R0 = 32768 + (SATIR * 128) + SUTUN
+    DON
+
+; ======================================================================
+; FONKSİYON 2: HARF_CIZ (R0 = Ekran adresi, R1 = Harf kalıbı)
+; ======================================================================
+HARF_CIZ:
+    YUKLE R3, 6
+DONGU:
+    OKU   R2, R1
+    YAZ   R2, R0
+    ARTIR R0, 16
+    ARTIR R1, 1
+    AZALT R3, 1
+    ATLA_SD R3, DONGU
+    DON
+
+; ======================================================================
+; DEĞİŞKENLER (RAM'de 2 çekmece)
+; ======================================================================
+SATIR:
+    BAYT 0
+SUTUN:
+    BAYT 0
+
+; ======================================================================
+; FONT KÜTÜPHANESİ (6x6 piksel + sağ/alt 2px boşluk = 8x8 hücre)
+; ======================================================================
+HARF_BOSLUK:
+    BAYT 0000_0000b, 0000_0000b, 0000_0000b, 0000_0000b, 0000_0000b, 0000_0000b
+HARF_A:
+    BAYT 0011_0000b, 0100_1000b, 1000_0100b, 1111_1100b, 1000_0100b, 1000_0100b
+HARF_B:
+    BAYT 1111_0000b, 1100_1100b, 1111_0000b, 1111_0000b, 1100_1100b, 1111_0000b
+HARF_C:
+    BAYT 0111_1000b, 1100_0000b, 1100_0000b, 1100_0000b, 1100_0000b, 0111_1000b
+HARF_E:
+    BAYT 1111_1100b, 1100_0000b, 1111_1000b, 1100_0000b, 1100_0000b, 1111_1100b
+HARF_F:
+    BAYT 1111_1100b, 1100_0000b, 1111_1000b, 1100_0000b, 1100_0000b, 1100_0000b
+HARF_H:
+    BAYT 1100_1100b, 1100_1100b, 1111_1100b, 1100_1100b, 1100_1100b, 1100_1100b
+HARF_I:
+    BAYT 0011_0000b, 0000_0000b, 0011_0000b, 0011_0000b, 0011_0000b, 0011_0000b
+HARF_L:
+    BAYT 1100_0000b, 1100_0000b, 1100_0000b, 1100_0000b, 1111_0000b, 1111_0000b
+HARF_M:
+    BAYT 0101_1000b, 1010_1100b, 1010_0100b, 1010_0100b, 1010_0100b, 1010_0100b
+HARF_O:
+    BAYT 0111_1000b, 1100_1100b, 1100_1100b, 1100_1100b, 1100_1100b, 0111_1000b
+HARF_R:
+    BAYT 1111_1000b, 1100_1100b, 1111_1000b, 1101_0000b, 1100_1000b, 1100_0100b
+HARF_S:
+    BAYT 0111_1000b, 1000_0100b, 0110_0000b, 0001_1000b, 1000_0100b, 0111_1000b
+HARF_T:
+    BAYT 1111_1100b, 0011_0000b, 0011_0000b, 0011_0000b, 0011_0000b, 0011_0000b
+HARF_UNLEM:
+    BAYT 0011_0000b, 0011_0000b, 0011_0000b, 0011_0000b, 0000_0000b, 0011_0000b
